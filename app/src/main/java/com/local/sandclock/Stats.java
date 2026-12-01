@@ -37,6 +37,11 @@ final class Stats {
     long oceanMs, sandMs, grains, laps, spouts, whirlpools;
     long gardenMs, bees, ladybugLaps, leaves;
     long kampungMs, buildings, biawaks, trains;
+    long riverMs, rises;
+    double drift;                          // metres
+    /** Firefly river: otters, crocodiles, boats, fish, bats, shooting stars (RiverScene's order). */
+    final long[] river = new long[6];
+    long glowMs, boats, sharks, casts, dolphins;
     final long[] animals = new long[N_ANIMALS];
     int fullMoons, streak, bestStreak, daysShown;
     long lastDay = -1, lastMoonDay = -1;
@@ -50,6 +55,13 @@ final class Stats {
     long pKampungMs, pBuildings;
     int pKampungDays;
     long pLastKampungDay = -1;
+    long pRiverMs;
+    double pDrift;
+    int pRiverDays;
+    long pLastRiverDay = -1;
+    long pGlowMs, pBoats;
+    int pGlowDays;
+    long pLastGlowDay = -1;
     final int[] pAnimals = new int[N_ANIMALS];
     /** Animals in the order they earned a trophy this period (each digit an animal). */
     String pTrophies = "";
@@ -60,6 +72,8 @@ final class Stats {
     long lastPLaps = -1, lastPGrains = -1, lastPOceanMs, lastPSandMs;
     long lastPBees = -1, pBees;
     long lastPBuildings = -1;
+    long lastPBoats = -1;
+    double lastPDrift = -1;
 
     private Stats(Context c) {
         sp = c.getApplicationContext().getSharedPreferences("sandclock_stats", Context.MODE_PRIVATE);
@@ -87,6 +101,25 @@ final class Stats {
         pKampungDays = sp.getInt("pKampungDays", 0);
         pLastKampungDay = sp.getLong("pLastKampungDay", -1);
         lastPBuildings = sp.getLong("lastPBuildings", -1);
+        riverMs = sp.getLong("riverMs", 0);
+        rises = sp.getLong("rises", 0);
+        drift = sp.getLong("driftM", 0);
+        for (int i = 0; i < river.length; i++) river[i] = sp.getLong("river" + i, 0);
+        pRiverMs = sp.getLong("pRiverMs", 0);
+        pDrift = sp.getLong("pDriftM", 0);
+        pRiverDays = sp.getInt("pRiverDays", 0);
+        pLastRiverDay = sp.getLong("pLastRiverDay", -1);
+        lastPDrift = sp.getLong("lastPDriftM", -1);
+        glowMs = sp.getLong("glowMs", 0);
+        boats = sp.getLong("boats", 0);
+        sharks = sp.getLong("sharks", 0);
+        casts = sp.getLong("casts", 0);
+        dolphins = sp.getLong("dolphins", 0);
+        pGlowMs = sp.getLong("pGlowMs", 0);
+        pBoats = sp.getLong("pBoats", 0);
+        pGlowDays = sp.getInt("pGlowDays", 0);
+        pLastGlowDay = sp.getLong("pLastGlowDay", -1);
+        lastPBoats = sp.getLong("lastPBoats", -1);
         for (int i = 0; i < N_ANIMALS; i++) {
             animals[i] = sp.getLong("animal" + i, 0);
             pAnimals[i] = sp.getInt("pAnimal" + i, 0);
@@ -129,7 +162,15 @@ final class Stats {
                 .putLong("kampungMs", kampungMs).putLong("buildings", buildings).putLong("biawaks", biawaks)
                 .putLong("trains", trains).putLong("pKampungMs", pKampungMs).putLong("pBuildings", pBuildings)
                 .putInt("pKampungDays", pKampungDays).putLong("pLastKampungDay", pLastKampungDay)
-                .putLong("lastPBuildings", lastPBuildings);
+                .putLong("lastPBuildings", lastPBuildings)
+                .putLong("glowMs", glowMs).putLong("boats", boats).putLong("sharks", sharks)
+                .putLong("casts", casts).putLong("dolphins", dolphins).putLong("pGlowMs", pGlowMs)
+                .putLong("pBoats", pBoats).putInt("pGlowDays", pGlowDays)
+                .putLong("pLastGlowDay", pLastGlowDay).putLong("lastPBoats", lastPBoats)
+                .putLong("riverMs", riverMs).putLong("rises", rises).putLong("driftM", Math.round(drift))
+                .putLong("pRiverMs", pRiverMs).putLong("pDriftM", Math.round(pDrift)).putInt("pRiverDays", pRiverDays)
+                .putLong("pLastRiverDay", pLastRiverDay).putLong("lastPDriftM", Math.round(lastPDrift));
+        for (int i = 0; i < river.length; i++) e.putLong("river" + i, river[i]);
         for (int i = 0; i < N_ANIMALS; i++) {
             e.putLong("animal" + i, animals[i]).putInt("pAnimal" + i, pAnimals[i]);
         }
@@ -177,9 +218,19 @@ final class Stats {
             lastPSandMs = pSandMs;
             lastPBees = pBees;
             lastPBuildings = pBuildings;
+            lastPBoats = pBoats;
+            lastPDrift = pDrift;
         } else {
-            lastPLaps = lastPGrains = lastPBees = lastPBuildings = -1; // nothing just before: no look back
+            lastPLaps = lastPGrains = lastPBees = lastPBuildings = lastPBoats = -1;
+            lastPDrift = -1; // nothing just before: no look back
         }
+        pRiverMs = 0;
+        pDrift = 0;
+        pRiverDays = 0;
+        pLastRiverDay = -1;
+        pGlowMs = pBoats = 0;
+        pGlowDays = 0;
+        pLastGlowDay = -1;
         pKampungMs = pBuildings = 0;
         pKampungDays = 0;
         pLastKampungDay = -1;
@@ -217,6 +268,14 @@ final class Stats {
             kampungMs += ms;
             pKampungMs += ms;
             if (pLastKampungDay != day) { pKampungDays++; pLastKampungDay = day; }
+        } else if (scene == SceneView.RIVER) {
+            riverMs += ms;
+            pRiverMs += ms;
+            if (pLastRiverDay != day) { pRiverDays++; pLastRiverDay = day; }
+        } else if (scene == SceneView.GLOW) {
+            glowMs += ms;
+            pGlowMs += ms;
+            if (pLastGlowDay != day) { pGlowDays++; pLastGlowDay = day; }
         } else if (scene == SceneView.GARDEN) {
             gardenMs += ms;
             pGardenMs += ms;
@@ -236,6 +295,15 @@ final class Stats {
     /** Kampung: a building finished while the screensaver shows. */
     void addBuilding() { buildings++; pBuildings++; dirty = true; }
     void addBiawak() { biawaks++; maybeSave(); }
+    /** Firefly river: metres drifted, things met, the fireflies' rising. */
+    void addDrift(float m) { drift += m; pDrift += m; dirty = true; }
+    void sawRiver(int kind) { river[kind]++; dirty = true; }
+    void addRise() { rises++; maybeSave(); }
+    /** Glowing bay: a boat (or group) that crossed, a net cast, a pod, the whale shark's visit. */
+    void addBoat() { boats++; pBoats++; dirty = true; }
+    void addCast() { casts++; dirty = true; }
+    void addDolphins() { dolphins++; dirty = true; }
+    void addShark() { sharks++; maybeSave(); }
     void addTrain() { trains++; dirty = true; }
     void addLadybugLap() { ladybugLaps++; dirty = true; }
     /** Garden: leaves grown (counted as the tree grows while the screensaver shows). */
@@ -268,6 +336,12 @@ final class Stats {
     float gardenGrowth() { return Math.min(1f, pGardenMs / 3_600_000f / FULL_HOURS); }
     /** Kampung extras grow over the two weeks (a park, a stadium, the monorail...). */
     float kampungGrowth() { return Math.min(1f, pKampungMs / 3_600_000f / FULL_HOURS); }
+    /** Firefly river extras: a lamp on the bow, lotus, egrets, a cat aboard. */
+    float riverGrowth() { return Math.min(1f, pRiverMs / 3_600_000f / FULL_HOURS); }
+    int riverDays() { return pRiverDays; }
+    /** Glowing bay extras: a kelong, fireflies, moored sampans, a dolphin calf. */
+    float glowGrowth() { return Math.min(1f, pGlowMs / 3_600_000f / FULL_HOURS); }
+    int glowDays() { return pGlowDays; }
     int kampungDays() { return pKampungDays; }
     /** Garden extras by growth: a nest, then eggs, then chicks; mushrooms (0..6) at the roots. */
     int gardenNestStage() {
@@ -358,6 +432,36 @@ final class Stats {
         if (trains > 0) m.add(count(trains) + " TRAINS PASSED");
         if (kampungMs >= 60_000) m.add(hours(kampungMs) + " IN THE KAMPUNG");
         if (streak > 1) m.add("DAY " + streak + " IN A ROW");
+        return m.isEmpty() ? null : m.get(Math.abs(pick) % m.size());
+    }
+
+    private static String metres(double m) {
+        return m < 1000 ? Math.round(m) + " M" : m < 100_000 ? String.format(Locale.US, "%.1f KM", m / 1000) : Math.round(m / 1000) + " KM";
+    }
+
+    /** A line for the river's sky; `pick` chooses which. Null: nothing yet. */
+    String riverMessage(Calendar c, int pick) {
+        if (firstDayOfPeriod(c) && lastPDrift >= 1) return "LAST 2 WEEKS: " + metres(lastPDrift) + " DOWN THE RIVER";
+        java.util.List<String> m = new java.util.ArrayList<>();
+        if (drift >= 1) m.add(metres(drift) + " DOWN THE RIVER");
+        if (river[0] > 0) m.add("OTTERS MET " + count(river[0]) + "X");
+        if (river[1] > 0) m.add(count(river[1]) + (river[1] == 1 ? " CROCODILE WATCHED US" : " CROCODILES WATCHED US"));
+        if (river[2] > 0) m.add(count(river[2]) + (river[2] == 1 ? " BOAT PASSED" : " BOATS PASSED"));
+        if (river[5] > 0) m.add(count(river[5]) + (river[5] == 1 ? " SHOOTING STAR" : " SHOOTING STARS"));
+        if (rises > 0) m.add("THE FIREFLIES HAVE RISEN " + count(rises) + "X");
+        if (riverMs >= 60_000) m.add(hours(riverMs) + " ON THE RIVER");
+        return m.isEmpty() ? null : m.get(Math.abs(pick) % m.size());
+    }
+
+    /** A line written in plankton; `pick` chooses which. Null: nothing yet. */
+    String glowMessage(Calendar c, int pick) {
+        if (firstDayOfPeriod(c) && lastPBoats > 0) return "LAST 2 WEEKS: " + count(lastPBoats) + " BOATS";
+        java.util.List<String> m = new java.util.ArrayList<>();
+        if (boats > 0) m.add(count(boats) + " BOATS HAVE CROSSED");
+        if (casts > 0) m.add(count(casts) + " NETS CAST");
+        if (dolphins > 0) m.add(count(dolphins) + " DOLPHIN PODS SEEN");
+        if (sharks > 0) m.add("THE WHALE SHARK HAS COME " + count(sharks) + (sharks == 1 ? " TIME" : " TIMES"));
+        if (glowMs >= 60_000) m.add(hours(glowMs) + " IN THE BAY");
         return m.isEmpty() ? null : m.get(Math.abs(pick) % m.size());
     }
 

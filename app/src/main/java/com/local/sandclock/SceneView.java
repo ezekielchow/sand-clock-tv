@@ -10,8 +10,8 @@ abstract class SceneView extends View {
     }
 
     /** Scene ids (bit positions in Prefs.scenes). Id 0 was the sand clock; it is now the ant farm. */
-    static final int ANTS = 0, OCEAN = 1, GARDEN = 2, KAMPUNG = 3;
-    static final String[] NAMES = {"Ant farm", "Ocean", "Garden", "Kampung"};
+    static final int ANTS = 0, OCEAN = 1, GARDEN = 2, KAMPUNG = 3, GLOW = 4, RIVER = 5;
+    static final String[] NAMES = {"Ant farm", "Ocean", "Garden", "Kampung", "Glowing bay", "Firefly river"};
 
     SceneView(Context c) { super(c); }
 
@@ -49,6 +49,8 @@ abstract class SceneView extends View {
         if (scene == OCEAN) return new OceanClockView(c);
         if (scene == GARDEN) return new GardenClockView(c);
         if (scene == KAMPUNG) return new KampungClockView(c);
+        if (scene == GLOW) return new GlowClockView(c);
+        if (scene == RIVER) return new RiverClockView(c);
         return new AntClockView(c);
     }
 

@@ -199,7 +199,7 @@ public class SettingsActivity extends Activity {
             }
         });
         addRow(list, new Row("Afternoon storms") {
-            String value() { return prefs.kampungWeather ? "On (Garden, Kampung)" : "Off"; }
+            String value() { return prefs.kampungWeather ? "On (Garden, Kampung, Bay, River)" : "Off"; }
             void step(int d) { prefs.kampungWeather = !prefs.kampungWeather; }
         });
         addRow(list, new Row("Festival days") {
@@ -287,6 +287,36 @@ public class SettingsActivity extends Activity {
         addRow(list, scene(SceneView.KAMPUNG, new Row("Giant biawak before midnight") {
             String value() { return Prefs.VACUUM[prefs.kampungRampage]; }
             void step(int d) { prefs.kampungRampage = wrap(prefs.kampungRampage + d, Prefs.VACUUM.length); }
+        }));
+        addHeader(list, "Glowing bay");
+        addRow(list, scene(SceneView.GLOW, new Row("Boats & sea life") {
+            String value() { return prefs.glowLife ? "On" : "Off (less power)"; }
+            void step(int d) { prefs.glowLife = !prefs.glowLife; }
+        }));
+        addRow(list, scene(SceneView.GLOW, new Row("Light up at start") {
+            String value() { return prefs.glowStart ? "On" : "Off"; }
+            void step(int d) { prefs.glowStart = !prefs.glowStart; }
+        }));
+        addRow(list, scene(SceneView.GLOW, new Row("Whale shark before midnight") {
+            String value() { return Prefs.VACUUM[prefs.glowFeed]; }
+            void step(int d) { prefs.glowFeed = wrap(prefs.glowFeed + d, Prefs.VACUUM.length); }
+        }));
+        addHeader(list, "Firefly river");
+        addRow(list, scene(SceneView.RIVER, new Row("Drift") {
+            String value() { return Prefs.RIVER_DRIFT[prefs.riverDrift]; }
+            void step(int d) { prefs.riverDrift = wrap(prefs.riverDrift + d, Prefs.RIVER_DRIFT.length); }
+        }));
+        addRow(list, scene(SceneView.RIVER, new Row("River life") {
+            String value() { return prefs.riverLife ? "On" : "Off (less power)"; }
+            void step(int d) { prefs.riverLife = !prefs.riverLife; }
+        }));
+        addRow(list, scene(SceneView.RIVER, new Row("Light up at start") {
+            String value() { return prefs.riverStart ? "On" : "Off"; }
+            void step(int d) { prefs.riverStart = !prefs.riverStart; }
+        }));
+        addRow(list, scene(SceneView.RIVER, new Row("Fireflies rise before midnight") {
+            String value() { return Prefs.VACUUM[prefs.riverRise]; }
+            void step(int d) { prefs.riverRise = wrap(prefs.riverRise + d, Prefs.VACUUM.length); }
         }));
         addHeader(list, "Night");
         addRow(list, new Row("Night schedule") {

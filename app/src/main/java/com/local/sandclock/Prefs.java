@@ -57,11 +57,27 @@ final class Prefs {
     boolean kampungWeather = true;
     /** Kampung: when the screensaver starts, the town builds up quickly to the time of day. */
     boolean kampungGrowIn = true;
+    /** Glowing bay: minutes the whale shark feeds before midnight (index into VACUUM). */
+    int glowFeed = 3;
+    /** Glowing bay: passing boats, sea animals, people (off: only the sampan and the waves). */
+    boolean glowLife = true;
+    /** Glowing bay: a swell lights the whole bay when the screensaver starts. */
+    boolean glowStart = true;
+    /** Firefly river: how fast the boat drifts. */
+    static final String[] RIVER_DRIFT = {"Still (less power)", "Slow", "Gentle"};
+    int riverDrift = 1;
+    /** Firefly river: minutes the fireflies take to rise before midnight (index into VACUUM). */
+    int riverRise = 3;
+    /** Firefly river: otters, boats, bats... (off: only the fireflies). */
+    boolean riverLife = true;
+    /** Firefly river: the trees light one by one when the screensaver starts. */
+    boolean riverStart = true;
     static final String[] NIGHT_STYLE = {"Black screen", "Dim clock"};
 
     static final String[] STYLES = {"Black", "Dark", "Glowing"};
-    /** Scenes to pick from, a bit per SceneView scene (1 ant farm, 2 ocean, 4 garden, 8 kampung). */
-    int scenes = 15;
+    /** Scenes to pick from, a bit per SceneView scene (1 ant farm, 2 ocean, 4 garden, 8 kampung, 16 glowing bay,
+     *  32 firefly river). */
+    int scenes = 63;
     int style = 0;
     /** Where grains fall from, % across the top of the screen, or DROP_RANDOM. */
     int dropPos = 50;
@@ -98,14 +114,14 @@ final class Prefs {
         SharedPreferences s = sp(c);
         Prefs p = new Prefs();
         p.style = clamp(s.getInt("style", 0), STYLES.length);
-        // "scenes4" since the Kampung; older saves get the newer scenes added to their choice.
-        int sc = s.getInt("scenes4", -1);
+        // "scenes6" since the Glowing bay and Firefly river; older saves get the newer scenes added.
+        int sc = s.getInt("scenes6", -1);
         if (sc < 0) {
-            int s3 = s.getInt("scenes3", -1);
-            sc = (s3 >= 0 ? s3 & 7 : (s.getInt("scenes", 3) & 3) | 4) | 8;
+            int s4 = s.getInt("scenes4", -1), s3 = s.getInt("scenes3", -1);
+            sc = (s4 >= 0 ? s4 & 15 : (s3 >= 0 ? s3 & 7 : (s.getInt("scenes", 3) & 3) | 4) | 8) | 48;
         }
-        p.scenes = sc & 15;
-        if (p.scenes == 0) p.scenes = 15;
+        p.scenes = sc & 63;
+        if (p.scenes == 0) p.scenes = 63;
         // Outside 15..85 % the pile can't hold a full day before reaching the top.
         int dp = s.getInt("dropPos", 50);
         p.dropPos = dp == DROP_RANDOM ? DROP_RANDOM
@@ -128,6 +144,13 @@ final class Prefs {
         p.festivals = s.getBoolean("festivals", s.getBoolean("kampungFestivals", true));
         p.kampungWeather = s.getBoolean("kampungWeather", true);
         p.kampungGrowIn = s.getBoolean("kampungGrowIn", true);
+        p.glowFeed = clamp(s.getInt("glowFeed", 3), VACUUM.length);
+        p.glowLife = s.getBoolean("glowLife", true);
+        p.glowStart = s.getBoolean("glowStart", true);
+        p.riverDrift = clamp(s.getInt("riverDrift", 1), RIVER_DRIFT.length);
+        p.riverRise = clamp(s.getInt("riverRise", 3), VACUUM.length);
+        p.riverLife = s.getBoolean("riverLife", true);
+        p.riverStart = s.getBoolean("riverStart", true);
         p.sandLayers = s.getBoolean("sandLayers", true);
         p.sunMoon = s.getBoolean("sunMoon", true);
         p.use24h = s.getBoolean("use24h", DateFormat.is24HourFormat(c));
@@ -146,7 +169,7 @@ final class Prefs {
     void save(Context c) {
         sp(c).edit()
                 .putInt("style", style)
-                .putInt("scenes4", scenes)
+                .putInt("scenes6", scenes)
                 .putInt("dropPos", dropPos)
                 .putInt("sway", sway)
                 .putInt("theme", theme)
@@ -166,6 +189,13 @@ final class Prefs {
                 .putBoolean("festivals", festivals)
                 .putBoolean("kampungWeather", kampungWeather)
                 .putBoolean("kampungGrowIn", kampungGrowIn)
+                .putInt("glowFeed", glowFeed)
+                .putBoolean("glowLife", glowLife)
+                .putBoolean("glowStart", glowStart)
+                .putInt("riverDrift", riverDrift)
+                .putInt("riverRise", riverRise)
+                .putBoolean("riverLife", riverLife)
+                .putBoolean("riverStart", riverStart)
                 .putBoolean("sandLayers", sandLayers)
                 .putBoolean("sunMoon", sunMoon)
                 .putBoolean("use24h", use24h)
@@ -181,7 +211,7 @@ final class Prefs {
                 .apply();
     }
 
-    static final int SCENE_COUNT = 4; // bits of `scenes`: SceneView.ANTS, OCEAN, GARDEN, KAMPUNG
+    static final int SCENE_COUNT = 6; // bits of `scenes`: SceneView.ANTS, OCEAN, GARDEN, KAMPUNG, GLOW, RIVER
 
     /**
      * Today's scene, from the ones chosen. Days go in blocks of as many days as there are
