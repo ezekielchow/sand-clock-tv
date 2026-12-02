@@ -48,6 +48,14 @@ public class SettingsActivity extends Activity {
     private final Updater updater = new Updater();
     private String updateStatus = "▶ to check";
     private boolean updateReady, updateBusy;
+    /** Uptime the install was started, or -1. Until Android's installer reports back, the
+     *  remote's presses are ignored here: ones meant for the installer's own window (which can
+     *  take a moment to open or close) must not land on the rows above "Updates". */
+    private volatile long installingSince = -1;
+    /** Uptime this screen last got the remote back from another window (0: never lost it). */
+    private long focusBackAt;
+    private boolean lostFocus;
+    private static final long INSTALL_LOCK_MAX_MS = 3 * 60_000L;
 
     /** Android's installer reports here: ask to confirm, then success or failure. */
     private final android.content.BroadcastReceiver installStatus = new android.content.BroadcastReceiver() {
@@ -65,8 +73,9 @@ public class SettingsActivity extends Activity {
                 setUpdateStatus("updated", false);
             } else {
                 String msg = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
-                setUpdateStatus("install cancelled" + (msg != null && st != android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED ? ": " + msg : ""), false);
                 updateReady = true;
+                installingSince = -1;
+                setUpdateStatus("install cancelled" + (msg != null && st != android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED ? ": " + msg : ""), false);
             }
         }
     };
@@ -83,8 +92,9 @@ public class SettingsActivity extends Activity {
 
     /** ▶ on the Updates row: check first; if an update was found, download and install it. */
     private void runUpdater() {
-        if (updateBusy) return;
+        if (updateBusy || installing()) return;
         final boolean install = updateReady;
+        if (install) installingSince = android.os.SystemClock.uptimeMillis();
         setUpdateStatus(install ? "downloading…" : "checking…", true);
         new Thread(new Runnable() {
             public void run() {
@@ -100,6 +110,7 @@ public class SettingsActivity extends Activity {
                     }
                 } catch (java.io.IOException e) {
                     updateReady = install && updateReady;
+                    if (install) installingSince = -1;
                     setUpdateStatus("couldn't " + (install ? "download" : "check") + ": " + e.getMessage(), false);
                 }
             }
@@ -456,6 +467,35 @@ public class SettingsActivity extends Activity {
         rows.get(0).valueView.post(new Runnable() {
             public void run() { ((View) rows.get(0).valueView.getParent()).requestFocus(); }
         });
+    }
+
+    private boolean installing() {
+        return installingSince >= 0
+                && android.os.SystemClock.uptimeMillis() - installingSince < INSTALL_LOCK_MAX_MS;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) lostFocus = true;
+        else if (lostFocus) focusBackAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** While an update installs, and for a press that began in another window (e.g. OK held on
+     *  the installer's button, repeating once it closes), the remote's keys (other than Back and
+     *  volume) are dropped, so none can change a setting by mistake. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+                return super.dispatchKeyEvent(e);
+        }
+        if (installing()) return true;
+        if (e.getDownTime() < focusBackAt) return true;
+        return super.dispatchKeyEvent(e);
     }
 
     @Override
