@@ -16,7 +16,7 @@ import java.util.Random;
 /**
  * The glowing bay on screen: runs GlowScene, uploads only the tiles that changed, and draws the
  * small picture scaled up with hard pixel edges. At night: a black screen, or the dim clock with a
- * few faint, slowly twinkling plankton.
+ * few faint, slowly twinkling plankton on the sea.
  */
 public class GlowClockView extends SceneView {
     private static final int GRID_ROWS = 270;
@@ -257,13 +257,13 @@ public class GlowClockView extends SceneView {
         canvas.drawBitmap(picture, null, dst, pixelPaint);
     }
 
-    /** A few faint glowing dots across the dark bay, each lit now and then. */
+    /** A few faint glowing dots on the dark sea (below the horizon, above the beach), each lit now and then. */
     private void drawPlankton(Canvas canvas) {
         Random r = new Random(scene.day * 131L);
         long phase = SystemClock.uptimeMillis() / 2000;
         dotPaint.setColor(prefs.nightBacklight ? 0xFF0E3A44 : 0xFF174E5A);
         for (int k = 0; k < PLANKTON; k++) {
-            int x = r.nextInt(scene.cols), y = r.nextInt(scene.rows);
+            int x = r.nextInt(scene.cols), y = scene.hor + 2 + r.nextInt(Math.max(1, scene.beach - scene.hor - 2));
             int beat = r.nextInt(5);
             if ((phase + beat) % 5 >= 2) continue;
             float l = x * cell, tp = dst.top + y * cell;

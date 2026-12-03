@@ -131,7 +131,6 @@ final class KampungScene {
     private boolean recording;
     private long planeStart = -1;
     private boolean planeFromRight;
-    private int planeHour = -1;
     private int[][] noteCells = new int[0][];
     private int noteX0, noteY0, noteW, noteH;
     private int noteVis;           // letters of the banner line showing (typed in, then out)
@@ -3406,15 +3405,17 @@ final class KampungScene {
 
     // ---- the banner plane (stats) ----
 
+    private final StatsNote statsNote = new StatsNote(5);
+
     private boolean planeUpdate(Calendar c, long t, boolean animate) {
         if (stats == null || !animate || ramp >= 0 || demoStart >= 0 || quickStart >= 0 || growStart >= 0) {
             planeStart = -1;
             return false;
         }
         int h = c.get(Calendar.HOUR_OF_DAY), m = c.get(Calendar.MINUTE);
-        if (planeStart < 0 && h % 2 == 0 && m == 20 && c.get(Calendar.SECOND) < 30 && planeHour != h) {
-            planeHour = h;
-            String msg = stats.kampungMessage(c, h / 2);
+        int pick;
+        if (planeStart < 0 && (pick = statsNote.due(c)) >= 0) {
+            String msg = stats.kampungMessage(c, pick);
             if (msg == null) return false;
             planeStart = t;
             planeFromRight = rnd.nextBoolean();

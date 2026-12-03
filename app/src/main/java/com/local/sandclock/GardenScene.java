@@ -125,7 +125,6 @@ final class GardenScene {
     private long extrasKey = -1;
     private long birdStart = -1;
     private boolean birdFromRight;
-    private int birdHour = -1;
     private int[][] noteChars = new int[0][];  // the bird's line, cells per character
     private int noteX0, noteY0, noteW, noteH;
     private int noteVis;                        // characters typed so far
@@ -2616,15 +2615,17 @@ final class GardenScene {
     }
 
     /**
-     * Every two hours (at :45) a bird flies across the sky; while it passes the middle, a line
+     * Soon after starting and every quarter of an hour a bird flies across the sky; while it passes the middle, a line
      * about the garden's lifetime stats shows at the top of the screen. True while it is out.
      */
+    private final StatsNote statsNote = new StatsNote(0);
+
     private boolean birdUpdate(Calendar c, long t, boolean animate) {
         if (stats == null || !animate || autumn || demoStart >= 0 || dropStart >= 0) { birdStart = -1; return false; }
         int h = c.get(Calendar.HOUR_OF_DAY), m = c.get(Calendar.MINUTE);
-        if (birdStart < 0 && h % 2 == 0 && m == 45 && c.get(Calendar.SECOND) < 30 && birdHour != h) {
-            birdHour = h;
-            String msg = stats.gardenMessage(c, h / 2);
+        int pick;
+        if (birdStart < 0 && (pick = statsNote.due(c)) >= 0) {
+            String msg = stats.gardenMessage(c, pick);
             if (msg == null) return false;
             birdStart = t;
             birdFromRight = rnd.nextBoolean();

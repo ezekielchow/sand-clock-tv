@@ -100,9 +100,8 @@ final class OceanScene {
     private final byte[] extra;   // chest and trophies on the seabed (palette index)
     private long extrasKey = -1;
     private int[] barnacles = new int[0]; // whale sprite cells {x, y}, in the order they grow
-    // Message in a bottle: drifts along the surface every two hours; its line shows mid-way.
+    // Message in a bottle: drifts along the surface every quarter of an hour; its line shows mid-way.
     private long bottleStart = -1;
-    private int bottleHour = -1;
     private int[][] noteChars = new int[0][]; // the bottle's line, per letter (types in and out)
     private int lastNoteVis;
     private int noteX0, noteY0, noteW, noteH;
@@ -1187,15 +1186,17 @@ final class OceanScene {
     }
 
     /**
-     * Every two hours (at :15) a bottle drifts along the surface for 90 s; while it passes the
+     * Soon after starting and every quarter of an hour a bottle drifts along the surface for 90 s; while it passes the
      * middle, a line about the whale's lifetime stats shows at the top of the screen. True while the bottle is out.
      */
+    private final StatsNote statsNote = new StatsNote(0);
+
     private boolean bottleUpdate(Calendar c, long t, boolean animate) {
         if (stats == null || !animate || whirl) { bottleStart = -1; return false; }
         int h = c.get(Calendar.HOUR_OF_DAY), m = c.get(Calendar.MINUTE);
-        if (bottleStart < 0 && h % 2 == 0 && m == 15 && c.get(Calendar.SECOND) < 30 && bottleHour != h) {
-            bottleHour = h;
-            String msg = stats.oceanMessage(c, h / 2);
+        int pick;
+        if (bottleStart < 0 && (pick = statsNote.due(c)) >= 0) {
+            String msg = stats.oceanMessage(c, pick);
             if (msg == null) return false; // nothing to tell yet
             bottleStart = t;
             int sc = Math.max(1, unit);

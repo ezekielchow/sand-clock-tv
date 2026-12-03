@@ -108,7 +108,6 @@ final class RiverScene {
     private boolean recording;
     private float countedCam = -1;
     private long noteStart = -1;
-    private int noteHour = -1;
     private static final int NOTE_MS = 45_000;
     private int[][] noteChars = new int[0][];
     private boolean hasLamp, hasCat, hasEgrets, hasLotus;
@@ -1158,12 +1157,14 @@ final class RiverScene {
         }
     }
 
+    private final StatsNote statsNote = new StatsNote(5);
+
     private void drawNote(Calendar c, long t, boolean animate) {
         int h = c.get(Calendar.HOUR_OF_DAY);
         if (stats == null || !animate || rise >= 0) { noteStart = -1; return; }
-        if (noteStart < 0 && h % 2 == 0 && c.get(Calendar.MINUTE) == 20 && c.get(Calendar.SECOND) < 30 && noteHour != h) {
-            noteHour = h;
-            String msg = stats.riverMessage(c, h / 2);
+        int pick;
+        if (noteStart < 0 && (pick = statsNote.due(c)) >= 0) {
+            String msg = stats.riverMessage(c, pick);
             if (msg == null) return;
             noteStart = t;
             int sc = Math.max(1, Math.round(rows / 135f));

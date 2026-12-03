@@ -93,7 +93,6 @@ final class AntScene {
     private final int[] decor;            // festival decorations standing on the grass (colour)
     private final List<Integer> decorCells = new ArrayList<>();
     private long decorKey = -1;
-    private int noteHour = -1;
 
     // ---- timing ----
     private long digInStart = -1, rainStart = -1, demoStart = -1;
@@ -770,16 +769,17 @@ final class AntScene {
     private static final long NOTE_MS = 12_000;
 
     /**
-     * Once an hour (at :30) a line about the farm's lifetime stats types itself in near the top
+     * Soon after starting and every quarter of an hour a line about the farm's lifetime stats types itself in near the top
      * of the sky, holds, then un-types; drawn over empty sky only (the hill hides it).
      */
+    private final StatsNote statsNote = new StatsNote(0);
+
     private void updateNote(Calendar c, boolean animate) {
         long now = c.getTimeInMillis();
         int h = c.get(Calendar.HOUR_OF_DAY);
-        if (noteChars.length == 0 && stats != null && animate && !flooding() && noteHour != h
-                && c.get(Calendar.MINUTE) == 30 && c.get(Calendar.SECOND) <= 20) {
-            noteHour = h;
-            String msg = stats.sandMessage(c, h);
+        int pick;
+        if (noteChars.length == 0 && stats != null && animate && !flooding() && (pick = statsNote.due(c)) >= 0) {
+            String msg = stats.sandMessage(c, pick);
             if (msg != null) {
                 noteChars = TypedLine.cells(msg, TypedLine.centred(msg, unit, cols), Math.round(rows * 0.035f), unit, cols, ground);
                 noteStart = now;

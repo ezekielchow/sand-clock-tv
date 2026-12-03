@@ -20,12 +20,16 @@ time of day as something that fills up or grows, and resets at midnight:
   snail crosses the grass each hour, some days a cat naps in the shade, mist on some mornings,
   dragonflies after a storm, an owl at dusk; clouds drift over. Autumn strips the tree before
   midnight.
-- **Glowing bay**: a bay seen from above at night, full of bioluminescent plankton. A bloom spreads
-  from the shore over the day; a sampan is the seconds hand and casts its net at :00. Only water
-  that is disturbed lights up: boats (fishing, speed, ferry, container ship, kayaks, yacht) draw
-  sparkling wakes, dolphins, mantas, turtles and fish are outlined, waves break blue on the beach,
-  footprints and raindrops flash. Cells flash, tire and recover, and are brightest after dusk.
-  A whale shark eats the bloom before midnight. It stays night all day, or nothing would show.
+- **Glowing bay**: a beach at night, seen from the dune looking out to sea, with the water full
+  of bioluminescent plankton ("blue tears"). The clock sits among the stars. Waves break in a line
+  of blue light, roll in and run up the sand glowing. A bloom spreads from the shore over the day;
+  a sampan is the seconds hand and casts its net at :00. Only water that is disturbed lights up:
+  boats (fishing, speed, ferry, container ship, kayaks, yacht) draw sparkling wakes, dolphins leap
+  and streak under water, mantas, turtles and fish show as outlines of light, someone walking the
+  waterline leaves glowing footprints, raindrops flash. Cells flash, tire and recover, and are
+  brightest after dusk. A line at the top now and then explains what the light is. A whale shark
+  (fin and tail above the water) eats the bloom before midnight. It stays night all day, or nothing
+  would show.
 - **Firefly river**: drifting down a river at night, trees sliding past on both banks. The day is
   the journey: jungle stream, kampungs on stilts (and a footbridge to pass under), the berembang
   and nipah of the tidal river, the sea. Fireflies grow in number; each tree keeps its own beat and
