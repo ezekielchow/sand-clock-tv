@@ -37,7 +37,8 @@ final class GardenScene {
     static final long DEMO_MS = 100_000;
     /** The hourly bee: flies between up to BEE_STOPS flowers, hovering at each. */
     private static final int BEE_FLY_MS = 1600, BEE_HOVER_MS = 1900, BEE_STOPS = 4;
-    private static final int BIRD_MS = 40_000;
+    /** The stats birds fly this many cells a second (at 270 rows): slow enough to read their banner. */
+    private static final float BIRD_SPEED = 7f;
     /** Growth is kept in 1/10000 of a day; the tree's pixels store when they appear. */
     private static final int G_FULL = 10_000;
     private static final short NONE = Short.MAX_VALUE;
@@ -124,10 +125,13 @@ final class GardenScene {
     private final byte[] extra;    // nest, eggs, chicks, mushrooms, seed (palette index)
     private long extrasKey = -1;
     private long birdStart = -1;
+    private long birdMs;                        // this flight's length
     private boolean birdFromRight;
-    private int[][] noteChars = new int[0][];  // the bird's line, cells per character
-    private int noteX0, noteY0, noteW, noteH;
-    private int noteVis;                        // characters typed so far
+    private byte[] ribbon = new byte[0];        // the birds' banner, ribW x ribH: 0 cloth, 1 ink, 2 hem
+    private int ribW, ribH, ribS;               // ribS: the letters' scale
+    private int[] ribDy = new int[0];           // per column: the cloth's top row this frame
+    private boolean[] ribFold = new boolean[0]; // per column: in a fold's shade this frame
+    private final int[] birdYs = new int[2];    // left and right bird
 
     // ---- weather (the shared weather setting; same storm days as the kampung) ----
     private final int stormFrom, stormLen;      // minute of the day it starts, minutes; -1 = none today
@@ -487,7 +491,7 @@ final class GardenScene {
             AUT0 = 13, TEXT = 16, PLANTER = 17, STEM = 18, PET0 = 19, CENTER = 23, BUD = 24,
             LB_RED = 25, LB_BLACK = 26, BEE_Y = 27, BEE_K = 28, WING = 29, BIRD = 30, BIRD_BELLY = 31,
             BEAK = 32, NEST0 = 33, NEST1 = 34, EGG = 35, CHICK = 36, CAP = 37, DOT = 38, MSTEM = 39,
-            FLY = 40, FLY_GLOW = 41, NOTE = 42, SPROUT = 43, RAIN = 44, FLASH = 45, PUDDLE = 46, PUDDLE_HI = 47,
+            FLY = 40, FLY_GLOW = 41, RIBBON = 42, SPROUT = 43, RAIN = 44, FLASH = 45, PUDDLE = 46, PUDDLE_HI = 47,
             RB0 = 48, FLAME = 54, FLAME_CORE = 55, BAMBOO = 56, BAMBOO_D = 57, CLAY = 58, CLAY_D = 59, XL0 = 60,
             LANT = 64, LANT_HI = 65, GOLD = 66, POLE = 67, FL_RED = 68, FL_WHITE = 69, FL_BLUE = 70, FL_YEL = 71,
             SF0 = 72, SHADE0 = 75, CLOUD = 85, CLOUD_SH = 86, MIST = 87, BLOS = 88, FRUIT0 = 89,
@@ -495,7 +499,7 @@ final class GardenScene {
             BUL_BACK = 99, BUL_HEAD = 100, BUL_BELLY = 101, BUL_VENT = 102, BF0 = 103, BF_K = 105,
             SN_SHELL = 106, SN_SHELL_D = 107, SN_BODY = 108, SN_TRAIL = 109, CAT0 = 110, CAT1 = 111,
             CAT_EYE = 112, OWL = 113, OWL_L = 114, OWL_EYE = 115, DF_BODY = 116, DF_WING = 117,
-            DF_HEAD = 118, N_PAL = 119;
+            DF_HEAD = 118, RIBBON_SH = 119, RIBBON_HEM = 120, INK = 121, STRING = 122, N_PAL = 123;
     /** The rainbow's bands, outside in. */
     private static final int[] RAINBOW = {0xE05050, 0xF09040, 0xF0D850, 0x70C060, 0x5090E0, 0x9070D0};
     private final int[] pal = new int[N_PAL];
@@ -559,7 +563,11 @@ final class GardenScene {
         pal[MSTEM] = prefs.color(0xE0D4BC, gf + 0.1f);
         pal[FLY] = prefs.color(0xF4F08A, 1f);
         pal[FLY_GLOW] = prefs.color(0x8A9A3A, 0.7f);
-        pal[NOTE] = prefs.color(0xEEF4E4, 0.9f);
+        pal[RIBBON] = prefs.color(0xF2EAD4, 0.9f);
+        pal[RIBBON_SH] = prefs.color(0xD6C8A6, 0.9f);
+        pal[RIBBON_HEM] = prefs.color(0xC0604A, 0.9f);
+        pal[INK] = prefs.color(0x3A2C24, 1f);
+        pal[STRING] = prefs.color(0x9A8A6E, 1f);
         pal[SPROUT] = prefs.color(0x7CC050, tf);
         pal[RAIN] = prefs.color(0x9AB0C8, 0.55f);
         pal[FLASH] = prefs.color(0x8A90A8, st == 2 ? 0.35f : 0.6f);
@@ -1333,24 +1341,36 @@ final class GardenScene {
             fon[k] = cyc < 1100;
             addCur(fx[k] - 1, fy[k] - 1, 3, 3);
         }
-        // The stats bird (and its line).
-        int birdX = 0, birdY = 0;
-        boolean bird = birdUpdate(c, t, animate);
-        float bp = bird ? (t - birdStart) / (float) BIRD_MS : 0f;
-        // Its line types in while the bird passes the middle, then un-types.
-        int vis = bird ? TypedLine.visible(noteChars.length, t - birdStart - BIRD_MS / 4, BIRD_MS / 2) : 0;
-        boolean showBird = bird && critters;
+        // The stats birds: two, high in the sky, with the line on a cloth banner between them.
+        // Each holds a corner by a short string; the bird's belly sits over the banner's end.
+        int rx = 0;
+        boolean showBird = birdUpdate(c, t, animate);
         if (showBird) {
-            float bx = bp * (cols + BIRD_UP.w * unit);
-            birdX = Math.round(birdFromRight ? cols - bx : -BIRD_UP.w * unit + bx);
-            // Flap for a while (rising a little), then glide (sinking a little), like small birds.
-            long cyc = (t - birdStart) % 2400;
-            float rise = cyc < 1600 ? cyc / 1600f : 1f - (cyc - 1600) / 800f;
-            birdY = Math.round(rows * 0.14f - rise * 2 * unit + (float) Math.sin(t / 1700.0) * 2 * unit);
-            addCur(birdX, birdY, BIRD_UP.w * unit, BIRD_UP.h * unit);
+            float d = (t - birdStart) / (float) birdMs * (cols + ribW + 8 * unit);
+            rx = Math.round(birdFromRight ? cols + 4 * unit - d : -ribW - 4 * unit + d);
+            int top = Math.round(rows * 0.02f);
+            for (int k = 0; k < 2; k++) {
+                // Flap for a while (rising a little), then glide (sinking a little); one a beat behind.
+                long cyc = (t - birdStart + k * 350) % 2400;
+                float rise = cyc < 1600 ? cyc / 1600f : 1f - (cyc - 1600) / 800f;
+                birdYs[k] = Math.round(top + 2 * unit - rise * unit + (float) Math.sin(t / 1700.0 + k * 1.3) * unit);
+            }
+            // The cloth: hung from the strings, sagging in the middle, a slow ripple running back
+            // along it. Whole letter pixels ride together so the letters stay crisp.
+            int yL = birdYs[0] + 6 * unit, yR = birdYs[1] + 6 * unit;
+            double run = (birdFromRight ? -1 : 1) * t / 500.0;
+            int minY = Math.min(birdYs[0], birdYs[1]), maxY = 0;
+            for (int x = 0; x < ribW; x++) {
+                int xq = x / ribS * ribS;
+                float u = xq / (float) Math.max(1, ribW - 1);
+                double ph = xq / (18.0 * sc) + run;
+                float hang = (float) Math.sin(Math.PI * u);
+                ribDy[x] = Math.round(yL + (yR - yL) * u + hang * (2 * unit + (float) Math.sin(ph) * unit));
+                ribFold[x] = hang > 0.3f && Math.cos(ph) < -0.6;
+                maxY = Math.max(maxY, ribDy[x] + ribH);
+            }
+            addCur(rx - 4 * unit, minY, ribW + 8 * unit, maxY - minY);
         }
-        if (vis != noteVis) addCur(noteX0, noteY0, noteW, noteH); // only when a letter comes or goes
-        noteVis = vis;
         // Rain: a small rectangle per streak.
         int streak = 2 * unit;
         for (int k = 0; k < nDrops; k++) {
@@ -1416,12 +1436,7 @@ final class GardenScene {
             put(Math.round(pX[k]), Math.round(pY[k]), pCol[k], true);
         }
         if (bee) drawSprite((t / 70) % 2 == 0 ? BEE : BEE2, beeX, beeY, !beeRight, false);
-        if (showBird) {
-            boolean gliding = (t - birdStart) % 2400 >= 1600;
-            Sprite b = gliding ? BIRD_GLIDE : (t / 130) % 2 == 0 ? BIRD_UP : BIRD_DOWN;
-            drawSprite(b, birdX, birdY, birdFromRight, false);
-        }
-        for (int k = 0; k < vis; k++) for (int i : noteChars[k]) px[i] = pal[NOTE];
+        if (showBird) drawBanner(t, rx);
 
         nDirty = 0;
         if (!fullDirty) {
@@ -1461,13 +1476,12 @@ final class GardenScene {
         return nDrops > 0 && nP == 0 && beeStart < 0 && growStart < 0 && !autumn;
     }
 
-    /** True while something moves slowly (ladybug, fireflies, the bird): 8 fps is enough. */
+    /** True while something moves slowly (ladybug, fireflies, the birds): 8 fps is enough. */
     boolean moving() {
-        // The stats line types in even without the bird (critters off), so it counts too.
-        return (prefs.gardenCritters && (nPath > 1 || afterSunset || lifeMoving)) || birdStart >= 0;
+        return prefs.gardenCritters && (nPath > 1 || afterSunset || lifeMoving || birdStart >= 0);
     }
 
-    /** The bird crosses fast (about 12 cells a second): it needs 8 fps; the rest is slow. */
+    /** The birds' banner glides about 7 cells a second: 8 fps keeps its letters smooth; the rest is slow. */
     boolean fastMoving() { return prefs.gardenCritters && (birdStart >= 0 || lifeFast); }
 
     private void drawSprite(Sprite s, int x, int y, boolean flip, boolean behindText) {
@@ -2615,29 +2629,70 @@ final class GardenScene {
     }
 
     /**
-     * Soon after starting and every quarter of an hour a bird flies across the sky; while it passes the middle, a line
-     * about the garden's lifetime stats shows at the top of the screen. True while it is out.
+     * Soon after starting and every quarter of an hour two birds fly slowly across the sky with a
+     * banner between them, a line about the garden's lifetime stats written on it. True while they
+     * are out. With the critters off they stay home (and so does the line).
      */
     private final StatsNote statsNote = new StatsNote(0);
 
     private boolean birdUpdate(Calendar c, long t, boolean animate) {
-        if (stats == null || !animate || autumn || demoStart >= 0 || dropStart >= 0) { birdStart = -1; return false; }
-        int h = c.get(Calendar.HOUR_OF_DAY), m = c.get(Calendar.MINUTE);
+        if (stats == null || !animate || !prefs.gardenCritters || autumn || demoStart >= 0 || dropStart >= 0) {
+            birdStart = -1;
+            return false;
+        }
         int pick;
         if (birdStart < 0 && (pick = statsNote.due(c)) >= 0) {
             String msg = stats.gardenMessage(c, pick);
             if (msg == null) return false;
+            // Letters at the sprite scale, smaller if the banner would nearly fill the screen
+            // (it should be wholly in view for a good while).
+            int s = Math.max(1, unit);
+            while (s > 1 && (PixelFont.width(msg) + 4) * s + 8 * unit > cols * 0.85f) s--;
+            // Cloth: a hem all round, a letter-pixel of margin inside it, then the line.
+            ribS = s;
+            ribW = (PixelFont.width(msg) + 4) * s;
+            ribH = (PixelFont.H + 4) * s;
+            ribbon = new byte[ribW * ribH];
+            for (int y = 0; y < ribH; y++) for (int x = 0; x < ribW; x++) {
+                if (y < s || y >= ribH - s || x < s || x >= ribW - s) ribbon[y * ribW + x] = 2;
+            }
+            int x = 2 * s;
+            for (int k = 0; k < msg.length(); k++) {
+                char ch = msg.charAt(k);
+                for (int i : PixelFont.cells(ch, x, 2 * s, s, ribW, ribH)) ribbon[i] = 1;
+                x += PixelFont.advance(ch, s);
+            }
+            ribDy = new int[ribW];
+            ribFold = new boolean[ribW];
+            birdMs = (long) ((cols + ribW + 8 * unit) * 1000f / (BIRD_SPEED * sc));
             birdStart = t;
             birdFromRight = rnd.nextBoolean();
-            int s = Math.max(1, unit);
-            int w = PixelFont.width(msg) * s;
-            int top = Math.round(rows * 0.035f);
-            int left = TypedLine.centred(msg, s, cols);
-            noteChars = TypedLine.cells(msg, left, top, s, cols, rows);
-            noteX0 = left; noteY0 = top; noteW = Math.min(cols, w + s); noteH = PixelFont.H * s;
         }
-        if (birdStart >= 0 && t - birdStart > BIRD_MS) birdStart = -1;
+        if (birdStart >= 0 && t - birdStart > birdMs) birdStart = -1;
         return birdStart >= 0;
+    }
+
+    /** The banner (never mirrored), its strings, then the two birds holding them. */
+    private void drawBanner(long t, int rx) {
+        int cloth = pal[RIBBON], fold = pal[RIBBON_SH], hem = pal[RIBBON_HEM], ink = pal[INK];
+        for (int x = 0; x < ribW; x++) {
+            int X = rx + x;
+            if (X < 0 || X >= cols) continue;
+            int c0 = ribFold[x] ? fold : cloth;
+            for (int y = 0; y < ribH; y++) {
+                int Y = ribDy[x] + y;
+                if (Y < 0 || Y >= rows) continue;
+                byte v = ribbon[y * ribW + x];
+                px[Y * cols + X] = v == 1 ? ink : v == 2 ? hem : c0;
+            }
+        }
+        for (int k = 0; k < 2; k++) {
+            int x = k == 0 ? rx : rx + ribW - 1;
+            for (int y = birdYs[k] + 4 * unit; y < ribDy[k == 0 ? 0 : ribW - 1]; y++) put(x, y, STRING, false);
+            boolean gliding = (t - birdStart + k * 350) % 2400 >= 1600;
+            Sprite b = gliding ? BIRD_GLIDE : ((t + k * 60) / 130) % 2 == 0 ? BIRD_UP : BIRD_DOWN;
+            drawSprite(b, x - 4 * unit, birdYs[k], birdFromRight, false);
+        }
     }
 
     // ---- sprites (original pixel art) ----

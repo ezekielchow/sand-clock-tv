@@ -108,8 +108,13 @@ final class RiverScene {
     private boolean recording;
     private float countedCam = -1;
     private long noteStart = -1;
-    private static final int NOTE_MS = 45_000;
-    private int[][] noteChars = new int[0][];
+    private static final int NOTE_MS = 45_000, NOTE_OUT = 6_000;    // the last NOTE_OUT ms: back to the trees
+    // The stats line, written by fireflies: one to each font cell, from a tree and back to one.
+    private float[] nSx = new float[0], nSy = new float[0], nTx = new float[0], nTy = new float[0],
+            nEx = new float[0], nEy = new float[0], nGo = new float[0], nDur = new float[0], nOut = new float[0], nPh = new float[0];
+    private int nNote, noteScale = 1;
+    private long noteIn;                             // ms after the start when the last one has landed
+    private boolean noteMoving;
     private boolean hasLamp, hasCat, hasEgrets, hasLotus;
     private int[] moonCells = new int[0], moonColors = new int[0];
     private int nMoon;
@@ -335,7 +340,7 @@ final class RiverScene {
     private final int[][] leaf = new int[DEPTHS][5];     // by depth, then shade
     private final int[] flyCol = new int[GLOWS], haloCol = new int[GLOWS], waterFly = new int[GLOWS];
     private final int[] bank = new int[4];
-    private int cText, cInner, cWater, cGlint0, cGlint1, cNote, cLamp, cStar0, cStar1, cWood0, cWood1, cWood2;
+    private int cText, cInner, cWater, cGlint0, cGlint1, cLamp, cStar0, cStar1, cWood0, cWood1, cWood2;
 
     private boolean updateColors() {
         int key = prefs.style * 1000 + prefs.theme * 100 + prefs.brightness * 10000 + Math.round(prefs.warmth * 20)
@@ -367,7 +372,6 @@ final class RiverScene {
         // The default theme's letters are firefly yellow-green; the others keep their own colour.
         cText = prefs.theme == 0 ? prefs.color(0xC2D86A, 1f) : prefs.textColor(1f);
         cInner = prefs.theme == 0 ? prefs.color(0x8A9A28, 1f) : prefs.textColor(0.6f);
-        cNote = prefs.color(0xB8C488, 0.9f);
         cLamp = prefs.color(0xFFC870, 1f);
         cStar0 = prefs.color(0x50586A, 1f); cStar1 = prefs.color(0xA8B0C0, 1f);
         cWood0 = prefs.color(0x2A1C10, 1f); cWood1 = prefs.color(0x48321E, 1f); cWood2 = prefs.color(0x64482C, 1f);
@@ -1159,21 +1163,89 @@ final class RiverScene {
 
     private final StatsNote statsNote = new StatsNote(5);
 
+    /** The stats line: fireflies leave the trees, write it in the sky, glow a while, then go home. */
     private void drawNote(Calendar c, long t, boolean animate) {
-        int h = c.get(Calendar.HOUR_OF_DAY);
+        noteMoving = false;
         if (stats == null || !animate || rise >= 0) { noteStart = -1; return; }
         int pick;
         if (noteStart < 0 && (pick = statsNote.due(c)) >= 0) {
             String msg = stats.riverMessage(c, pick);
             if (msg == null) return;
             noteStart = t;
-            int sc = Math.max(1, Math.round(rows / 135f));
-            noteChars = TypedLine.cells(msg, TypedLine.centred(msg, sc, cols), Math.round(rows * 0.08f), sc, cols, rows);
+            gatherNote(msg);
         }
         if (noteStart < 0) return;
-        if (t - noteStart > NOTE_MS) { noteStart = -1; return; }
-        int vis = TypedLine.visible(noteChars.length, t - noteStart, NOTE_MS);
-        for (int k = 0; k < vis; k++) for (int i : noteChars[k]) px[i] = cNote;
+        float ms = t - noteStart;
+        if (ms > NOTE_MS) { noteStart = -1; return; }
+        noteMoving = ms < noteIn || ms > NOTE_MS - NOTE_OUT;
+        for (int k = 0; k < nNote; k++) {
+            float u = (ms - nGo[k]) / nDur[k], w = (ms - nOut[k]) / nDur[k], x, y, b, ph = nPh[k];
+            if (u <= 0 || w >= 1) continue;                    // in its tree
+            if (w > 0) {                                       // off sideways, then down into the leaves
+                float ex = 1 - (1 - w) * (1 - w), ey = w * w, f = w * (1 - w) * 4;
+                x = nTx[k] + (nEx[k] - nTx[k]) * ex + (float) Math.sin(w * 7 + ph * 40) * 6 * f;
+                y = nTy[k] + (nEy[k] - nTy[k]) * ey + (float) Math.cos(w * 6 + ph * 30) * 4 * f;
+                b = (0.55f + 0.25f * (float) Math.sin(ms / 170 + ph * 60)) * clamp01((1 - w) / 0.2f);
+            } else if (u < 1) {                                // up out of the trees, then across to its place
+                float ex = u * u * (3 - 2 * u), ey = 1 - (1 - u) * (1 - u), f = u * (1 - u) * 4;
+                x = nSx[k] + (nTx[k] - nSx[k]) * ex + (float) Math.sin(u * 8 + ph * 40) * 6 * f;
+                y = nSy[k] + (nTy[k] - nSy[k]) * ey + (float) Math.cos(u * 7 + ph * 30) * 4 * f;
+                b = (0.55f + 0.25f * (float) Math.sin(ms / 170 + ph * 60)) * clamp01(u / 0.15f);
+            } else {                                           // in its place: mostly lit, each its own slow blink
+                x = nTx[k];
+                y = nTy[k];
+                float landed = ms - nGo[k] - nDur[k];
+                float p = ms / 1000f * (0.2f + 0.13f * ph) + ph * 7;
+                p -= (float) Math.floor(p);
+                b = p < 0.07f ? 0.45f : 0.74f + 0.14f * (float) Math.sin(p * 6.2832f);
+                if (landed < 500) b = Math.max(b, 1 - landed / 1700);   // a flash as it lands
+            }
+            noteFly(Math.round(x), Math.round(y), b);
+        }
+    }
+
+    /** One firefly of the stats line: a font cell of light with a faint halo. */
+    private void noteFly(int x, int y, float b) {
+        if (b < 0.07f) return;
+        int g = clampI((int) (b * GLOWS), 0, GLOWS - 1), c = flyCol[g], h = haloCol[g / 2], s = noteScale;
+        for (int j = 0; j < s; j++) for (int i = 0; i < s; i++) glow(x + i, y + j, c);
+        for (int i = 0; i < s; i++) { glow(x + i, y - 1, h); glow(x + i, y + s, h); glow(x - 1, y + i, h); glow(x + s, y + i, h); }
+    }
+
+    /** One firefly for each lit font cell of msg, high in the sky above the clock. */
+    private void gatherNote(String msg) {
+        int sc = Math.max(1, Math.round(rows / 135f)), top = Math.round(rows * 0.08f), len = msg.length();
+        int cap = PixelFont.width(msg) * PixelFont.H;      // more than enough
+        if (nTx.length < cap) {
+            nSx = new float[cap]; nSy = new float[cap]; nTx = new float[cap]; nTy = new float[cap]; nEx = new float[cap];
+            nEy = new float[cap]; nGo = new float[cap]; nDur = new float[cap]; nOut = new float[cap]; nPh = new float[cap];
+        }
+        noteScale = sc;
+        noteIn = 0;
+        int n = 0, left = TypedLine.centred(msg, sc, cols);
+        for (int ch = 0; ch < len; ch++) {
+            char a = msg.charAt(ch);
+            float order = ch / (float) Math.max(1, len - 1);
+            for (int i : PixelFont.cells(a, 0, 0, 1, 64, PixelFont.H)) {   // font cells, 64 to a row
+                if (n >= cap) break;
+                float tx = left + (i % 64) * sc, ty = top + (i / 64) * sc;
+                nTx[n] = tx; nTy[n] = ty;
+                // Mostly from the nearer bank's trees, and home to one (not always the same).
+                boolean fromL = tx < mid ? rf() < 0.8f : rf() < 0.2f, toL = tx < mid ? rf() < 0.8f : rf() < 0.2f;
+                nSx[n] = fromL ? rf() * cols * 0.16f : cols - 1 - rf() * cols * 0.16f;
+                nSy[n] = hor - rows * (0.04f + 0.22f * rf());
+                nEx[n] = toL ? rf() * cols * 0.16f : cols - 1 - rf() * cols * 0.16f;
+                nEy[n] = hor - rows * (0.04f + 0.22f * rf());
+                nGo[n] = order * 4500 + rf() * 2500;
+                nDur[n] = 2600 + rf() * 1600;
+                nOut[n] = NOTE_MS - NOTE_OUT + rf() * (NOTE_OUT - nDur[n]);
+                nPh[n] = rf();
+                noteIn = Math.max(noteIn, (long) (nGo[n] + nDur[n]) + 500);
+                n++;
+            }
+            left += PixelFont.advance(a, sc);
+        }
+        nNote = n;
     }
 
     // =====================================================================================
@@ -1193,7 +1265,7 @@ final class RiverScene {
 
     /** Needs more than the usual 8 frames a second. */
     boolean busy() {
-        if (nP > 0 || rise >= 0) return true;
+        if (nP > 0 || rise >= 0 || noteMoving) return true;
         for (int k = 0; k < things.size(); k++) if (things.get(k).kind == STAR) return true;
         return false;
     }
@@ -1273,7 +1345,7 @@ final class RiverScene {
             fest = Festivals.of(prefs, c);
             festOut = fest != Festivals.NONE;
         }
-        if (!draw) { starStep = -2; things.clear(); nP = 0; return; }
+        if (!draw) { starStep = -2; things.clear(); nP = 0; noteMoving = false; return; }
         int step = rise < 0 ? -1 : (int) (rise * 60);
         if (step != starStep) { starStep = step; sky = true; }
         if (sky) composeSky(c);

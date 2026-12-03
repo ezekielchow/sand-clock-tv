@@ -38,9 +38,14 @@ time of day as something that fills up or grows, and resets at midnight:
   shooting stars. Before midnight the fireflies rise and become stars. Night all day, like the bay.
 
 Settings → **Scenes** picks which scenes to use; one is shown per day, taking turns. While it
-is the screensaver, the app keeps lifetime stats (shown now and then in the scene) and grows
+is the screensaver, the app keeps lifetime stats and grows
 extras that reset every two weeks (barnacles and a calf, a treasure chest, a brood of eggs,
 a bird's nest, fossils, a night constellation...).
+
+The stats show up inside the scenes every quarter of an hour: on the banner a plane tows over
+the kampung, on a ribbon two birds carry over the garden, on the scroll that unrolls from the
+message in a bottle, held up letter by letter by a column of ants, spelled by fireflies over the
+river, and traced glowing in the wet sand of the bay until a wave washes it away.
 
 ## Build
 

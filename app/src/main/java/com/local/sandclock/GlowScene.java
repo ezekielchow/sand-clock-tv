@@ -30,7 +30,8 @@ import java.util.Random;
  *  - every flash spends some of a cell's reserve: water stirred again and again dims, and
  *    recovers when left alone (a minute or so here; much longer in the sea);
  *  - they keep a body clock: brighter from dusk than by day. A bright moon drowns some of it.
- * Now and then a line at the top says so, for anyone who has never seen it.
+ * Now and then a line at the top says so, for anyone who has never seen it. The stats lines are
+ * traced in the wet sand instead, glowing as the stick stirs it, until a wave washes them away.
  *
  * Power: sky and sea are black. The still things are composed once a minute into `base`; only
  * 16 x 16 tiles that glow or have something moving on them are worked out, drawn and uploaded.
@@ -152,6 +153,17 @@ final class GlowScene {
             "BRIGHTEST IN THE HOURS AFTER DUSK",
             "WAVES, OARS AND FEET ALL LIGHT IT"};
 
+    // ---- a stats line traced in the wet sand, then washed away ----
+    private static final int CHAR_MS = 260, HOLD_MS = 6000, FLASH_MS = 350, GONE_MS = 900, GIVE_UP_MS = 40_000;
+    private boolean writing;                 // the note in hand is in the sand, not the sky
+    private boolean wrProtect, washDue;      // waves stop short of it; the next wave is to wash it
+    private int[] wrCell = new int[0], wrAt = new int[0];   // cells in the order the stick reaches them, and when (ms)
+    private long[] wrHit = new long[0];      // when a wave ran over each (0: not yet)
+    private int wrTop, wrBot, wrDoneMs;
+    private long wrPrev;
+    private final int[] swashY;              // per column: the lowest row a run-up reached this frame
+    private final boolean[] wWash = new boolean[MAX_W];
+
     private final int kelongX, mangroveX;
     private final int[] flies = new int[18];
     private boolean hasKelong, hasFlies, hasCalf;
@@ -190,6 +202,7 @@ final class GlowScene {
         wBend = new float[MAX_W][cols];
         wLoc = new float[MAX_W][cols];
         wLast = new int[MAX_W][cols];
+        swashY = new int[cols];
         tc = (cols + TS - 1) / TS;
         tr = (rows + TS - 1) / TS;
         live = new boolean[tc * tr];
@@ -733,6 +746,8 @@ final class GlowScene {
         boolean set = waveCount % 6 == 0 || waveCount % 6 == 1;     // now and then a bigger pair
         float h = (set ? 1.05f : 0.6f) + 0.35f * rnd.nextFloat();
         if (raining) h *= 1.35f;
+        wWash[k] = washDue;                  // the one that runs up over the writing in the sand
+        if (washDue) { washDue = false; wrProtect = false; h = Math.max(h, 1.1f); }
         wOn[k] = true;
         wT0[k] = t;
         wH[k] = h;
@@ -755,6 +770,7 @@ final class GlowScene {
             newWave(t);
             nextWaveAt = t + (raining ? 5000 : 6500) + rnd.nextInt(3500);
         }
+        Arrays.fill(swashY, -1);
         for (int k = 0; k < MAX_W; k++) {
             if (!wOn[k]) continue;
             float H = wH[k], v = wV[k], bd = wBd[k];
@@ -793,6 +809,8 @@ final class GlowScene {
                 float tau = -dd / v, swash = swashT * (0.8f + 0.25f * loc[x]);
                 if (tau > swash) continue;
                 float p = tau / swash, run = (0.8f + 1.1f * H) * loc[x];
+                if (writing && wWash[k]) run = Math.max(run, zsh[x] - zAt(wrBot + 2.5f));       // over the writing
+                else if (writing && wrProtect) run = Math.min(run, Math.max(0.05f, zsh[x] - zAt(wrTop - 1.2f)));
                 float r = p < 0.45f ? run * (float) Math.sin(p / 0.45f * Math.PI / 2)
                         : run * (float) Math.cos((p - 0.45f) / 0.55f * Math.PI / 2);
                 int y = (int) ys(zsh[x] - r);
@@ -803,6 +821,7 @@ final class GlowScene {
                     spark(x, y, Math.min(1.2f, force));
                     int top = (int) ys(zsh[x] + 0.3f);
                     for (int yy = top; yy < y; yy++) if (rf() < 0.06f) stir(x, yy, 0.2f * f0);   // the sheet of water behind it
+                    if (y > swashY[x]) swashY[x] = y;
                 } else if (rf() < 0.25f) {
                     stir(x, y, 0.16f * f0);                         // the backwash, nearly dark
                 }
@@ -1488,17 +1507,19 @@ final class GlowScene {
     }
 
     /**
-     * A line typed in the sky over the clock: a word on what the light is soon after starting and
-     * at :42 each hour; a count from the stats soon after that and every quarter of an hour.
+     * A word on what the light is, typed in the sky over the clock soon after starting and at :42
+     * each hour; a count from the stats soon after that and every quarter of an hour, traced in
+     * the wet sand (see write()).
      */
     private final StatsNote statsNote = new StatsNote(5);
 
     private void note(Calendar c, long t, boolean animate) {
         int h = c.get(Calendar.HOUR_OF_DAY);
-        if (!animate || feedP >= 0) { noteStart = -1; return; }
+        if (!animate || feedP >= 0) { noteStart = -1; writing = wrProtect = washDue = false; return; }
         if (explainAt == 0) explainAt = t + 12_000;
         if (noteStart < 0) {
             String msg = null;
+            boolean sand = false;
             if (explainAt > 0 && t >= explainAt) {
                 explainAt = -1;
                 msg = EXPLAIN[0];
@@ -1508,13 +1529,19 @@ final class GlowScene {
             } else if (stats != null) {
                 int pick = statsNote.due(c);
                 if (pick >= 0) msg = stats.glowMessage(c, pick);
+                sand = true;
             }
             if (msg == null) return;
             noteStart = t;
             noteVisBefore = 0;
-            int sc = Math.max(1, Math.round(rows / 135f));
-            noteChars = TypedLine.cells(msg, TypedLine.centred(msg, sc, cols), Math.round(rows * 0.03f), sc, cols, rows);
+            writing = sand;
+            if (sand) startWriting(msg);
+            else {
+                int sc = Math.max(1, Math.round(rows / 135f));
+                noteChars = TypedLine.cells(msg, TypedLine.centred(msg, sc, cols), Math.round(rows * 0.03f), sc, cols, rows);
+            }
         }
+        if (writing) { write(t); return; }
         if (t - noteStart > NOTE_MS) { noteStart = -1; return; }
         int vis = TypedLine.visible(noteChars.length, t - noteStart, NOTE_MS);
         for (int k = 0; k < vis; k++) for (int i : noteChars[k]) {
@@ -1522,6 +1549,98 @@ final class GlowScene {
             plot(i % cols, i / cols, cNote, false);
         }
         noteVisBefore = Math.max(vis, noteVisBefore);
+    }
+
+    /** Lays the stats line out flat on the wet sand, centred, as big as the strip allows. */
+    private void startWriting(String msg) {
+        int sc = Math.max(1, Math.round(rows / 135f)), left, w, top0, bot0;
+        while (true) {
+            w = PixelFont.width(msg) * sc;
+            left = Math.max(0, (cols - w) / 2);
+            top0 = 0;
+            bot0 = rows - 1;
+            for (int x = left; x < Math.min(cols, left + w); x++) {
+                top0 = Math.max(top0, sh[x] + 2);
+                bot0 = Math.min(bot0, dryAt[x] - 2);
+            }
+            if (sc == 1 || (w <= cols - 4 && PixelFont.H * sc <= bot0 - top0 + 1)) break;
+            sc--;
+        }
+        // Up by the dry edge, so the waves keep room to run up short of it.
+        wrTop = Math.max(top0, bot0 - PixelFont.H * sc + 1);
+        wrBot = wrTop + PixelFont.H * sc - 1;
+        int[][] chars = new int[msg.length()][];
+        int total = 0, x = left;
+        for (int k = 0; k < msg.length(); k++) {
+            char ch = msg.charAt(k);
+            chars[k] = ch == ' ' ? new int[0] : PixelFont.cells(ch, x, wrTop, sc, cols, rows);
+            x += PixelFont.advance(ch, sc);
+            total += chars[k].length;
+        }
+        wrCell = new int[total];
+        wrAt = new int[total];
+        wrHit = new long[total];
+        int j = 0, start = 0;
+        for (int[] cs : chars) {
+            // The stick goes down each column of a letter, left to right.
+            long[] key = new long[cs.length];
+            for (int m = 0; m < cs.length; m++) key[m] = (long) (cs[m] % cols) * rows + cs[m] / cols;
+            Arrays.sort(key);
+            for (int m = 0; m < cs.length; m++) {
+                wrCell[j] = (int) (key[m] % rows) * cols + (int) (key[m] / rows);
+                wrAt[j++] = start + m * CHAR_MS * 4 / (5 * cs.length);
+            }
+            start += cs.length == 0 ? CHAR_MS / 2 : CHAR_MS;
+        }
+        wrDoneMs = start;
+        wrPrev = -1;
+        wrProtect = true;
+        washDue = false;
+    }
+
+    /**
+     * The stats line traced in the wet sand as by a stick: each stroke stirs the plankton there, so
+     * it flashes and dims to a steady glow. Waves stop short of it until it has been read; then
+     * one runs up over it, it flashes once more and is gone. Drawn over the tiles each frame, so
+     * only the tiles where it changes are uploaded.
+     */
+    private void write(long t) {
+        long el = t - noteStart;
+        if (wrProtect && !washDue && el >= wrDoneMs + HOLD_MS) {
+            washDue = true;
+            nextWaveAt = Math.min(nextWaveAt, t + 800);
+        }
+        boolean late = el > wrDoneMs + HOLD_MS + GIVE_UP_MS, left = false;
+        for (int j = 0; j < wrCell.length && wrAt[j] <= el; j++) {
+            int i = wrCell[j], x = i % cols, y = i / cols;
+            if (wrAt[j] > wrPrev) {                          // the stick is here now
+                stir(x, y, 1.5f);
+                if (rf() < 0.5f) spark(x + (rf() < 0.5f ? -1 : 1), y + (rf() < 0.5f ? -1 : 1), 1f);
+            }
+            if (wrHit[j] == 0 && (swashY[x] >= y || late)) { wrHit[j] = t; spark(x, y, 1.3f); }
+            float l;
+            if (wrHit[j] > 0) {                              // the wave stirs it once more, then wipes it
+                long h = t - wrHit[j];
+                if (h >= GONE_MS) continue;
+                l = h < FLASH_MS ? 1f : 1f - (h - FLASH_MS) / (float) (GONE_MS - FLASH_MS);
+            } else {
+                float age = (el - wrAt[j]) / 1000f;
+                l = Math.max(0.34f, 0.44f - 0.006f * age) + 0.42f * (float) Math.exp(-age / 1.6f) + (age < 0.15f ? 0.14f : 0);
+            }
+            left = true;
+            plot(x, y, glowOver(i, l), true);
+        }
+        wrPrev = el;
+        if (!left && el > wrDoneMs) { noteStart = -1; writing = wrProtect = washDue = false; }
+    }
+
+    /** The plankton's light at this strength (0..1) added to what lies there. */
+    private int glowOver(int i, float l) {
+        int b = base[i], c = ramp[Math.min(63, Math.max(0, Math.round(l * 63)))];
+        int r = Math.min(255, ((b >> 16) & 255) + ((c >> 16) & 255));
+        int g = Math.min(255, ((b >> 8) & 255) + ((c >> 8) & 255));
+        int bl = Math.min(255, (b & 255) + (c & 255));
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
     // =====================================================================================

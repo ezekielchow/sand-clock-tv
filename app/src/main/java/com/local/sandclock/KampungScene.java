@@ -32,7 +32,8 @@ final class KampungScene {
     /** Midnight with the rampage set to 0 minutes: the biawak runs through in this long. */
     static final int QUICK_MS = 8000;
     static final long DEMO_MS = 100_000;
-    private static final int PLANE_MS = 40_000;
+    /** Banner plane speed (cells a second at S = 1) and how long the whole banner stays in view. */
+    private static final float PLANE_V = 12f, PLANE_V_MIN = 6f, PLANE_READ_S = 8f;
     /** Share of a build spent on the fenced plot and foundations, and when it tops out. */
     private static final float FOUND = 0.06f, TOPPED = 0.95f;
     /** Billboard: repainted (wood to print) and re-fitted (print to LED) in strips. */
@@ -131,9 +132,9 @@ final class KampungScene {
     private boolean recording;
     private long planeStart = -1;
     private boolean planeFromRight;
-    private int[][] noteCells = new int[0][];
-    private int noteX0, noteY0, noteW, noteH;
-    private int noteVis;           // letters of the banner line showing (typed in, then out)
+    private float planeV;          // this flight's speed (cells a second)
+    private boolean[] bannerInk = new boolean[0]; // the stats line, bannerTW x bannerTH
+    private int bannerTW, bannerTH, bannerW, bannerH, bannerY, bannerMX, bannerMY;
 
     /** Lit windows (cells), for the dim night clock. */
     int[] nightLights = new int[0];
@@ -2832,20 +2833,15 @@ final class KampungScene {
             moX = monoX0 + Math.round((ph < 1 ? ph : 2 - ph) * span);
             addCur(moX - 1, monoY - s(6), moLen + 2, s(7));
         }
-        // The banner plane.
-        int plX = 0, plY = Math.round(rows * 0.46f);
+        // The banner plane, towing the stats line across the sky.
+        int plX = 0;
         boolean plane = planeUpdate(c, t, animate);
-        float pp = plane ? (t - planeStart) / (float) PLANE_MS : 0;
-        // The banner line types in from 1/4 of the flight and un-types by 3/4.
-        int vis = plane ? TypedLine.visible(noteCells.length, (t - planeStart) - PLANE_MS / 4, PLANE_MS / 2) : 0;
-        int plW = s(12) + s(30);
         if (plane) {
-            float bx = pp * (cols + plW);
+            float bx = (t - planeStart) * planeV / 1000f;
+            int plW = planeLen();
             plX = Math.round(planeFromRight ? cols - bx : -plW + bx);
-            addCur(plX - 1, plY - s(4), plW + 2, s(10));
+            addCur(plX - 1, bannerY - 1, plW + 2, bannerH + 3);
         }
-        if (vis != noteVis) addCur(noteX0, noteY0, noteW, noteH);
-        noteVis = vis;
         // People: only those that moved or changed pose (with where they were).
         for (Man m : men) {
             String[] spr = sprite(m);
@@ -2956,8 +2952,7 @@ final class KampungScene {
             }
         }
         if (bolt >= 0) drawBolt(bolt);
-        if (plane) drawPlane(plX, plY);
-        for (int k = 0; k < vis; k++) for (int i : noteCells[k]) px[i] = pal[NOTE];
+        if (plane) drawPlane(plX, t);
 
         nDirty = 0;
         if (!fullDirty) {
@@ -3124,15 +3119,42 @@ final class KampungScene {
         }
     }
 
-    private void drawPlane(int x, int y) {
-        // banner behind, plane in front (facing its way)
-        int pw = s(12), bw = s(26);
+    /** Plane, cable, spar and banner, nose to tail end (cells). */
+    private int planeLen() {
+        return s(12) + 1 + s(10) + s(1) + bannerW;
+    }
+
+    private void drawPlane(int x, long t) {
+        // plane leads, the banner trails on its cable; the words always read left to right
+        int pw = s(12), cl = s(10), sp = s(1), bw = bannerW;
         boolean right = !planeFromRight;
-        int px0 = right ? x + bw + s(4) : x;
-        int bx0 = right ? x : x + pw + s(4);
-        putR(bx0, y - s(2), bw, s(5), BANNER);
-        for (int k = 0; k < bw; k += s(4)) putR(bx0 + k, y, s(2), s(1), RED);
-        line(right ? bx0 + bw : bx0 - s(4), y, right ? px0 : bx0, y, CABLE);
+        int y = bannerY + bannerH / 2 - s(1);
+        int bx0 = right ? x : x + 1 + pw + cl + sp;
+        int spX = right ? bx0 + bw : bx0 - sp;
+        int px0 = right ? spX + sp + cl : x + 1;
+        // Cloth: a ripple (1 cell) runs back from the spar.
+        int grp = s(8);
+        for (int k = 0; k < bw; k++) {
+            int xx = bx0 + k;
+            if (xx < 0 || xx >= cols) continue;
+            int g = (right ? bw - 1 - k : k) / grp;
+            int dy = g == 0 ? 0 : Math.round(0.5f + 0.5f * (float) Math.sin(g * 1.3 - t / 220.0));
+            int ix = k - bannerMX;
+            boolean inX = ix >= 0 && ix < bannerTW;
+            for (int yy = 0; yy < bannerH; yy++) {
+                int iy = yy - bannerMY;
+                boolean ink = inX && iy >= 0 && iy < bannerTH && bannerInk[iy * bannerTW + ix];
+                put(xx, bannerY + dy + yy, ink ? RED : BANNER);
+            }
+        }
+        // Spar, bridle and tow cable.
+        putR(spX, bannerY, sp, bannerH, CABLE);
+        int bri = right ? spX + sp + cl / 2 : spX - cl / 2 - 1;
+        int sx = right ? spX + sp : spX - 1;
+        line(sx, bannerY, bri, y + 1, CABLE);
+        line(sx, bannerY + bannerH - 1, bri, y + 1, CABLE);
+        line(bri, y + 1, right ? px0 - 1 : px0 + pw, y + 1, CABLE);
+        // The plane, facing its way.
         putR(px0, y, pw, s(2), PLANE);
         int nose = right ? px0 + pw : px0 - 1;
         put(nose, y + 1, PLANE);
@@ -3419,14 +3441,28 @@ final class KampungScene {
             if (msg == null) return false;
             planeStart = t;
             planeFromRight = rnd.nextBoolean();
-            int sc = Math.max(1, unit);
-            int w = PixelFont.width(msg) * sc;
-            int top = Math.round(rows * 0.035f);
-            int left = TypedLine.centred(msg, sc, cols);
-            noteCells = TypedLine.cells(msg, left, top, sc, cols, rows);
-            noteX0 = left; noteY0 = top; noteW = Math.min(cols, w + sc); noteH = PixelFont.H * sc;
+            // Paint the line onto the cloth (smaller letters if it would not fit the sky).
+            int fw = PixelFont.width(msg), sc = Math.max(1, unit);
+            while (sc > 1 && fw * sc + s(60) > cols) sc--;
+            bannerTW = fw * sc;
+            bannerTH = PixelFont.H * sc;
+            bannerInk = new boolean[bannerTW * bannerTH];
+            PixelFont.draw(bannerInk, bannerTW, bannerTH, msg, 0, 0, sc);
+            bannerMX = Math.max(2 * sc, s(4));
+            bannerMY = Math.max(sc, s(2));
+            bannerW = bannerTW + 2 * bannerMX;
+            bannerH = bannerTH + 2 * bannerMY;
+            // High above the billboard if there is room, else below it (clear of the clock).
+            bannerY = Math.min(Math.round(rows * 0.03f), fy0 - s(5) - bannerH - 1);
+            if (bannerY < s(2)) bannerY = Math.max(fy1 + s(4), Math.round(rows * 0.46f) - bannerH / 2);
+            // Slow enough that the whole banner is in view for a while.
+            int len = planeLen(), span = cols - len;
+            float v = PLANE_V * S;
+            if (span > 0) v = Math.min(v, Math.max(PLANE_V_MIN * S, span / PLANE_READ_S));
+            else v = PLANE_V_MIN * S;
+            planeV = v;
         }
-        if (planeStart >= 0 && t - planeStart > PLANE_MS) planeStart = -1;
+        if (planeStart >= 0 && (t - planeStart) * planeV / 1000f > cols + planeLen() + 2) planeStart = -1;
         return planeStart >= 0;
     }
 }

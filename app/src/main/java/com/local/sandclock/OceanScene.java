@@ -100,12 +100,18 @@ final class OceanScene {
     private final byte[] extra;   // chest and trophies on the seabed (palette index)
     private long extrasKey = -1;
     private int[] barnacles = new int[0]; // whale sprite cells {x, y}, in the order they grow
-    // Message in a bottle: drifts along the surface every quarter of an hour; its line shows mid-way.
+    // Message in a bottle: drifts in every quarter of an hour, pops its cork and unrolls a paper
+    // scroll with the line on it, rolls it back up and drifts on.
     private long bottleStart = -1;
-    private int[][] noteChars = new int[0][]; // the bottle's line, per letter (types in and out)
-    private int lastNoteVis;
-    private int noteX0, noteY0, noteW, noteH;
-    private static final int BOTTLE_MS = 90_000;
+    private int bottleIn, bottleOut;         // ms drifting in to its stop, and from there off screen
+    private int bottleStop;                  // x where it stops to show the scroll
+    private int scrollX, scrollSc, scrollTw; // the scroll's left edge, letter scale, text width
+    private boolean[] scrollInk = new boolean[0]; // the line's letters, scrollTw wide
+    private boolean corkSplashed, scrollBusy;
+    private final int[] scrollBox = new int[4]; // last frame's scroll {x, y, w, h}; w = 0: none
+    private int clockTop = -1000, clockBot = -1000; // rows the clock text spans
+    private static final int EASE_MS = 5000, POP_MS = 1400, CORK_MS = 900, RISE_MS = 900,
+            OPEN_MS = 3000, HOLD_MS = 15_000, CLOSE_MS = 2500;
 
     /** Stats for the extras (always) and whether to count what is shown (screensaver only). */
     void setStats(Stats s, boolean record) {
@@ -205,7 +211,8 @@ final class OceanScene {
             A_BODY = 26, A_EYE = 27, A_TOOTH = 28, A_STALK = 29, A_LURE = 30,
             F_BODY = 31, F_TAIL = 32, C_BODY = 33, J_BELL = 34, J_IN = 35, J_TENT = 36,
             S_STAR = 37, SH_A = 38, SH_B = 39, BUBBLE = 40, CORE = 41, BARN = 42, WOOD = 43, BAND = 44,
-            LOCK = 45, COIN0 = 46, COIN1 = 47, GLASS = 48, CORK = 49, NOTE = 50, N_PAL = 51;
+            LOCK = 45, COIN0 = 46, COIN1 = 47, GLASS = 48, CORK = 49, NOTE = 50,
+            PAPER = 51, PAPER_EDGE = 52, INK = 53, N_PAL = 54;
     private static final int RAMP = 32;
     private final int[] pal = new int[N_PAL];
     private final int[] water = new int[RAMP], rays = new int[RAMP];
@@ -291,6 +298,9 @@ final class OceanScene {
         pal[GLASS] = prefs.color(0x6FB07A, 1f);
         pal[CORK] = prefs.color(0xA07850, 1f);
         pal[NOTE] = prefs.color(0xE8F4FF, 0.9f);
+        pal[PAPER] = prefs.color(0xECDDB4, 1f);
+        pal[PAPER_EDGE] = prefs.color(0xB89A68, 1f);
+        pal[INK] = prefs.color(0x2E2418, 1f);
         for (int k = 0; k < RAMP; k++) {
             float f = k / (RAMP - 1f);
             int c = mix(0x2A6FA8, 0x061830, f);
@@ -466,10 +476,13 @@ final class OceanScene {
         slots = next;
         flooded = new boolean[slots.size()];
         if (fresh) ages(c, wall);
+        clockTop = clockBot = -1000;
         for (int k = 0; k < slots.size(); k++) {
             ClockText.Slot s = slots.get(k);
             for (int i : s.cells) text[i] = 1;
             for (int i : s.lids) text[i] = 1;
+            if (clockTop < 0 || s.top < clockTop) clockTop = s.top;
+            for (int i : s.cells) clockBot = Math.max(clockBot, i / cols);
             for (int i : s.inner) innerSlot[i] = k;
             Boolean f = wasFlooded.get(s.id);
             flooded[k] = f != null ? f : levelRow < s.top;
@@ -861,20 +874,81 @@ final class OceanScene {
             calfY = whaleY + wh / 2;
             addCur(calfX, calfY, cw, ch);
         }
-        int bottleX = 0, bottleY = 0;
-        boolean bottle = bottleUpdate(c, t, animate);
-        float bp = bottle ? (t - bottleStart) / (float) BOTTLE_MS : 0f;
-        boolean note = bottle && bp > 0.25f && bp < 0.75f;
+        // The message in a bottle: in, cork, the scroll up out of the neck, open, hold, close, down, on.
+        int bottleX = 0, bottleY = 0, corkX = 0, corkY = 0, scrollTop = 0, scrollOpen = 0, scrollClip = rows;
+        boolean bottle = bottleUpdate(c, t, animate), cork = false, corkFlat = false, scroll = false;
+        Sprite bottleSp = BOTTLE;
+        scrollBusy = false;
         if (bottle) {
-            bottleX = Math.round(-BOTTLE.w * unit + bp * (cols + BOTTLE.w * unit));
-            bottleY = surfAt(bottleX + BOTTLE.w * unit / 2) - 2 * unit;
-            addCur(bottleX, bottleY, BOTTLE.w * unit, BOTTLE.h * unit);
+            long tau = t - bottleStart;
+            int bw = BOTTLE.w * unit, popAt = bottleIn, riseAt = popAt + POP_MS, openAt = riseAt + RISE_MS,
+                    holdAt = openAt + OPEN_MS, closeAt = holdAt + HOLD_MS, sinkAt = closeAt + CLOSE_MS,
+                    outAt = sinkAt + RISE_MS;
+            if (tau < popAt) bottleX = bottleStop - Math.round(Math.min(bottleStop + bw, glide(popAt - tau)));
+            else if (tau < outAt) bottleX = bottleStop;
+            else bottleX = bottleStop + Math.round(glide(tau - outAt));
+            int bob = (t / 1400) % 2 == 0 ? 0 : Math.max(1, unit / 2);
+            bottleY = surfAt(bottleX + bw / 2) - 2 * unit + bob;
+            addCur(bottleX, bottleY, bw, BOTTLE.h * unit);
+            bottleSp = tau < popAt ? BOTTLE : tau < riseAt || tau >= outAt ? BOTTLE_NOTE : BOTTLE_EMPTY;
+            scrollBusy = tau >= popAt && tau < holdAt || tau >= closeAt && tau < outAt;
+            // The cork pops from the neck, arcs ahead and splashes down, then drifts with the bottle.
+            if (tau >= popAt) {
+                int mx = bottleX + 6 * unit, lx = mx + 10 * unit;
+                int ly = surfAt(lx + unit) - unit + (bob == 0 ? Math.max(1, unit / 2) : 0);
+                cork = true;
+                if (tau < popAt + CORK_MS) {
+                    float p = (tau - popAt) / (float) CORK_MS;
+                    corkX = Math.round(mx + (lx - mx) * p);
+                    corkY = Math.round(bottleY + (ly - bottleY) * p - (float) Math.sin(Math.PI * p) * 9 * unit);
+                } else {
+                    corkX = lx; corkY = ly; corkFlat = true;
+                    if (!corkSplashed) {
+                        corkSplashed = true;
+                        int sx = lx + unit, sy = surfAt(sx) - 1;
+                        for (int k = 0; k < 10; k++) {
+                            addParticle(P_DROP, sx + (rnd.nextFloat() - 0.5f) * 2 * unit, sy,
+                                    (rnd.nextFloat() - 0.5f) * 0.6f, -(0.45f + rnd.nextFloat() * 0.4f), rnd.nextInt(3));
+                        }
+                    }
+                }
+                addCur(corkX, corkY, 2 * unit, 2 * unit);
+            }
+            // The scroll floats just above the bottle, or above the clock if it would cover it.
+            if (tau >= riseAt && tau < outAt) {
+                scroll = true;
+                int sc = scrollSc, rh = (PixelFont.H + 6) * sc, full = scrollTw + 6 * sc;
+                int top = bottleY - unit - rh;
+                if (top < clockBot + 2 * unit && top + rh > clockTop - 2 * unit) {
+                    int up = clockTop - 2 * unit - rh;
+                    if (up >= unit) top = up;
+                }
+                top = Math.max(unit, Math.min(top, rows - rh));
+                int neck = bottleY + unit; // it slides up out of the neck and back down into it
+                if (tau < openAt || tau >= sinkAt) {
+                    float p = tau < openAt ? (tau - riseAt) / (float) RISE_MS : 1f - (tau - sinkAt) / (float) RISE_MS;
+                    p = p * p * (3 - 2 * p);
+                    scrollTop = Math.round(neck + (top - neck) * p);
+                    scrollClip = neck;
+                } else {
+                    scrollTop = top;
+                    float p = tau < holdAt ? (tau - openAt) / (float) OPEN_MS
+                            : tau < closeAt ? 1f : 1f - (tau - closeAt) / (float) CLOSE_MS;
+                    p = Math.max(0f, Math.min(1f, p));
+                    scrollOpen = Math.round(full * p * p * (3 - 2 * p));
+                }
+            }
         }
-        // The line's area is restored for one more frame after it goes, to erase it.
-        int noteVis = note ? TypedLine.visible(noteChars.length, t - bottleStart - BOTTLE_MS / 4, BOTTLE_MS / 2) : 0;
-        if (noteVis != lastNoteVis) addCur(noteX0, noteY0, noteW, noteH);
-        lastNoteVis = noteVis;
-        noteShown = note;
+        // The scroll is drawn every frame but only marked dirty when it moves or opens, so a still
+        // scroll costs no uploads; its old box is restored once to erase what it left.
+        int sbx = scrollX, sby = scrollTop, sbw = scroll ? 6 * scrollSc + scrollOpen : 0,
+                sbh = scroll ? Math.min((PixelFont.H + 6) * scrollSc, scrollClip - scrollTop) : 0;
+        if (sbw <= 0 || sbh <= 0) sbw = sbh = 0;
+        if (sbx != scrollBox[0] || sby != scrollBox[1] || sbw != scrollBox[2] || sbh != scrollBox[3]) {
+            if (scrollBox[2] > 0) addCur(scrollBox[0], scrollBox[1], scrollBox[2], scrollBox[3]);
+            if (sbw > 0) addCur(sbx, sby, sbw, sbh);
+            scrollBox[0] = sbx; scrollBox[1] = sby; scrollBox[2] = sbw; scrollBox[3] = sbh;
+        }
         if (nP > 0) {
             int x0 = cols, y0 = rows, x1 = -1, y1 = -1;
             for (int k = 0; k < nP; k++) {
@@ -933,8 +1007,12 @@ final class OceanScene {
             drawBarnacles();
             if (fest == Festivals.XMAS) drawHat();
         }
-        if (bottle) drawSprite(BOTTLE, bottleX, bottleY, false, false, false);
-        for (int k = 0; k < noteVis; k++) for (int i : noteChars[k]) px[i] = pal[NOTE];
+        if (cork) {
+            block(corkX, corkY, pal[CORK]);
+            block(corkX + (corkFlat ? unit : 0), corkY + (corkFlat ? 0 : unit), pal[CORK]);
+        }
+        if (sbw > 0) drawScroll(scrollX, scrollTop, scrollOpen, scrollClip);
+        if (bottle) drawSprite(bottleSp, bottleX, bottleY, false, false, false);
 
         // Hand the changed rectangles to the view.
         nDirty = 0;
@@ -973,9 +1051,9 @@ final class OceanScene {
         }
     }
 
-    /** True while something needs smooth frames (bubbles, spout, fades, tide, whirlpool). */
+    /** True while something needs smooth frames (bubbles, spout, fades, tide, whirlpool, the scroll opening). */
     boolean busy() {
-        return nP > 0 || fadeStart >= 0 || tideStart >= 0 || whirl || drainStart >= 0;
+        return nP > 0 || fadeStart >= 0 || tideStart >= 0 || whirl || drainStart >= 0 || scrollBusy;
     }
 
     int levelRow() { return levelRow; }
@@ -1026,8 +1104,6 @@ final class OceanScene {
     }
 
     // ---- extras ----
-
-    private boolean noteShown;
 
     private int fest, festSteps;
     private boolean dark;
@@ -1186,28 +1262,88 @@ final class OceanScene {
     }
 
     /**
-     * Soon after starting and every quarter of an hour a bottle drifts along the surface for 90 s; while it passes the
-     * middle, a line about the whale's lifetime stats shows at the top of the screen. True while the bottle is out.
+     * Soon after starting and every quarter of an hour a bottle drifts in along the surface and stops; its cork pops
+     * and a paper scroll with a line about the whale's lifetime stats unrolls above it, holds, rolls back into the
+     * bottle, and the bottle drifts on off screen. True while the bottle is out.
      */
     private final StatsNote statsNote = new StatsNote(0);
 
     private boolean bottleUpdate(Calendar c, long t, boolean animate) {
         if (stats == null || !animate || whirl) { bottleStart = -1; return false; }
-        int h = c.get(Calendar.HOUR_OF_DAY), m = c.get(Calendar.MINUTE);
         int pick;
         if (bottleStart < 0 && (pick = statsNote.due(c)) >= 0) {
             String msg = stats.oceanMessage(c, pick);
             if (msg == null) return false; // nothing to tell yet
             bottleStart = t;
+            corkSplashed = false;
+            // Letters as big as the scroll allows on screen; the scroll is centred, the bottle stops under its left roll.
             int sc = Math.max(1, unit);
-            int w = PixelFont.width(msg) * sc;
-            int top = Math.round(rows * 0.035f); // above the clock, clear of the digits
-            int left = TypedLine.centred(msg, sc, cols);
-            noteChars = TypedLine.cells(msg, left, top, sc, cols, rows);
-            noteX0 = left; noteY0 = top; noteW = Math.min(cols, w + sc); noteH = PixelFont.H * sc;
+            while (sc > 1 && (PixelFont.width(msg) + 12) * sc > cols - 4 * unit) sc--;
+            scrollSc = sc;
+            scrollTw = PixelFont.width(msg) * sc;
+            scrollInk = new boolean[scrollTw * PixelFont.H * sc];
+            PixelFont.draw(scrollInk, scrollTw, PixelFont.H * sc, msg, 0, 0, sc);
+            int w = scrollTw + 12 * sc, bw = BOTTLE.w * unit;
+            int neck = 6 * unit + unit / 2 - 3 * sc / 2; // bottle x to the left roll's x, over the neck
+            scrollX = Math.max(0, (cols - w) / 2);
+            bottleStop = Math.max(0, scrollX - neck);
+            scrollX = Math.max(0, Math.min(Math.max(scrollX, bottleStop + neck), cols - w));
+            bottleIn = glideMs(bottleStop + bw);
+            bottleOut = glideMs(cols - bottleStop);
         }
-        if (bottleStart >= 0 && t - bottleStart > BOTTLE_MS) bottleStart = -1;
+        if (bottleStart >= 0 && t - bottleStart > bottleIn + POP_MS + 2 * RISE_MS + OPEN_MS + HOLD_MS + CLOSE_MS + bottleOut) {
+            bottleStart = -1;
+        }
         return bottleStart >= 0;
+    }
+
+    /** Cells the bottle has drifted `ms` after setting off from rest: speeds up over EASE_MS, then steady. */
+    private float glide(long ms) {
+        float v = cols / 70_000f;
+        return ms < EASE_MS ? v * ms * ms / (2f * EASE_MS) : v * (ms - EASE_MS / 2f);
+    }
+
+    /** How long drifting `d` cells from rest takes (the inverse of glide). */
+    private int glideMs(float d) {
+        float v = cols / 70_000f;
+        if (d <= v * EASE_MS / 2f) return (int) Math.ceil(Math.sqrt(2f * EASE_MS * d / v));
+        return (int) Math.ceil(d / v + EASE_MS / 2f);
+    }
+
+    /**
+     * The paper scroll: a roll at each end, `open` cells of paper between them showing the line in ink from the
+     * left (the bottle's side) as it opens. Rows from clipY down are not drawn (still inside the bottle's neck).
+     */
+    private void drawScroll(int x, int top, int open, int clipY) {
+        int sc = scrollSc, rw = 3 * sc, margin = 3 * sc, rh = (PixelFont.H + 6) * sc, th = PixelFont.H * sc;
+        int pTop = top + sc, pBot = top + rh - sc - 1, ty = pTop + 2 * sc;
+        int paper = pal[PAPER], edge = pal[PAPER_EDGE], ink = pal[INK];
+        int y1 = Math.min(rows, Math.min(clipY, top + rh));
+        for (int y = Math.max(0, top); y < y1; y++) {
+            int row = y * cols;
+            if (y >= pTop && y <= pBot) {
+                boolean rim = y == pTop || y == pBot;
+                int dy = y - ty;
+                boolean textRow = !rim && dy >= 0 && dy < th;
+                for (int k = 0; k < open; k++) {
+                    int xx = x + rw + k;
+                    if (xx < 0 || xx >= cols) continue;
+                    int dx = k - margin;
+                    boolean in = textRow && dx >= 0 && dx < scrollTw && scrollInk[dy * scrollTw + dx];
+                    px[row + xx] = rim ? edge : in ? ink : paper;
+                }
+            }
+            // The rolls: a rim of the darker edge around paper.
+            for (int e = 0; e < 2; e++) {
+                int x0 = e == 0 ? x : x + rw + open;
+                for (int k = 0; k < rw; k++) {
+                    int xx = x0 + k;
+                    if (xx < 0 || xx >= cols) continue;
+                    boolean rim = k == 0 || k == rw - 1 || y == top || y == top + rh - 1;
+                    px[row + xx] = rim ? edge : paper;
+                }
+            }
+        }
     }
 
     // ---- sprites (original pixel art) ----
@@ -1346,6 +1482,17 @@ final class OceanScene {
             "......C",
             ".GGGGGC",
             "GGNNGG.",
+            ".GGGG..");
+    /** Uncorked, the note still inside; then empty while the scroll is out. */
+    static final Sprite BOTTLE_NOTE = new Sprite("GN", new int[]{GLASS, NOTE},
+            ".......",
+            ".GGGGG.",
+            "GGNNGG.",
+            ".GGGG..");
+    static final Sprite BOTTLE_EMPTY = new Sprite("G", new int[]{GLASS},
+            ".......",
+            ".GGGGG.",
+            "GG..GG.",
             ".GGGG..");
     /** One trophy per animal (Stats order): fish bones, turtle shell, ray, glow stone, lure, claw. */
     static final Sprite[] TROPHIES = {

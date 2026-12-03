@@ -89,7 +89,6 @@ final class AntScene {
     private int[] skyCells = new int[0];
     int nSky;
     private int skyKey = -1;
-    private final int[] noteCol;          // the hourly line
     private final int[] decor;            // festival decorations standing on the grass (colour)
     private final List<Integer> decorCells = new ArrayList<>();
     private long decorKey = -1;
@@ -136,7 +135,6 @@ final class AntScene {
         chamberOf = new byte[n];
         patch = new byte[n];
         skyCol = new int[n];
-        noteCol = new int[n];
         decor = new int[n];
         order = new int[n];
         oHead = new int[n];
@@ -508,7 +506,6 @@ final class AntScene {
                 if (i == glint) return pal[DEW];
                 return pal[HILL0 + hill.layer[i] * 4 + ((h >>> 28) & 3)];
             }
-            if (noteCol[i] != 0) return noteCol[i];
             if (decor[i] != 0) return decor[i];
             if (skyCol[i] != 0) return skyCol[i];
             return pal[SKY];
@@ -741,7 +738,7 @@ final class AntScene {
         return true;
     }
 
-    // ---- sky: sun, moon and the hourly line ----
+    // ---- sky: sun and moon ----
 
     private int[] skyColors = new int[0];
 
@@ -763,43 +760,127 @@ final class AntScene {
     int skyCell(int k) { return skyCells[k]; }
     int skyColor(int i) { return skyCol[i]; }
 
-    private int[][] noteChars = new int[0][];
-    private long noteStart;
-    private int noteShown;                  // letters showing now
-    private static final long NOTE_MS = 12_000;
+    // ---- the stats line: a procession of ants, each holding up a letter ----
+
+    private static final int NOTE_SPEED = 12;      // cells a second
+    private static final int NOTE_STALK = 2;       // cells between an ant's head and its letter
+    private static final int GW = 64;              // row width of the glyph offsets below
+    private String noteMsg;                        // the line being carried, null = none
+    private int[][] noteGlyph;                     // per letter: its cells as y * GW + x
+    private int[] noteOff, noteGw, noteAy;         // per letter: x in the line, width, its ant's top
+    private int noteScale, noteW, noteLeft, noteLastLeft;
+    private long noteStart, noteHold;
+    private boolean noteMoving;
+    private final int[] noteBox = {0, 0, -1, -1};  // what the column covered when last marked
 
     /**
-     * Soon after starting and every quarter of an hour a line about the farm's lifetime stats types itself in near the top
-     * of the sky, holds, then un-types; drawn over empty sky only (the hill hides it).
+     * Soon after starting and every quarter of an hour a line about the farm's lifetime stats
+     * comes over the grass: a column of workers marches in from the left, each holding a letter
+     * up over its head like a leafcutter with its leaf (spaces are gaps in the column). They
+     * follow the ground over the mound, halt with the line centred for a few seconds, then march
+     * off to the right.
      */
     private final StatsNote statsNote = new StatsNote(0);
 
     private void updateNote(Calendar c, boolean animate) {
         long now = c.getTimeInMillis();
-        int h = c.get(Calendar.HOUR_OF_DAY);
         int pick;
-        if (noteChars.length == 0 && stats != null && animate && !flooding() && (pick = statsNote.due(c)) >= 0) {
+        if (noteMsg == null && stats != null && animate && !flooding() && (pick = statsNote.due(c)) >= 0) {
             String msg = stats.sandMessage(c, pick);
-            if (msg != null) {
-                noteChars = TypedLine.cells(msg, TypedLine.centred(msg, unit, cols), Math.round(rows * 0.035f), unit, cols, ground);
-                noteStart = now;
-                noteShown = 0;
+            if (msg != null) startNote(msg, now);
+        }
+        if (noteMsg == null) return;
+        long e = now - noteStart;
+        if (!animate || flooding() || e < 0) { endNote(); return; }
+        int from = -noteW - 8, centre = (cols - noteW) / 2;
+        long in = (centre - from) * 1000L / NOTE_SPEED;
+        if (e < in) {
+            noteLeft = from + (int) (e * NOTE_SPEED / 1000);
+            noteMoving = true;
+        } else if (e < in + noteHold) {
+            noteLeft = centre;
+            noteMoving = false;
+        } else {
+            noteLeft = centre + (int) ((e - in - noteHold) * NOTE_SPEED / 1000);
+            noteMoving = true;
+            if (noteLeft >= cols + 8) endNote();
+        }
+    }
+
+    private void startNote(String msg, long now) {
+        int n = msg.length();
+        // The scene's letter size, smaller if the line would not fit across.
+        int sc = unit;
+        while (sc > 1 && PixelFont.width(msg) * sc > cols * 0.94f) sc--;
+        noteScale = sc;
+        noteW = PixelFont.width(msg) * sc;
+        noteGlyph = new int[n][];
+        noteOff = new int[n];
+        noteGw = new int[n];
+        noteAy = new int[n];
+        int x = 0;
+        for (int k = 0; k < n; k++) {
+            char ch = msg.charAt(k);
+            noteOff[k] = x;
+            noteGw[k] = PixelFont.advance(ch, sc) - sc;
+            noteGlyph[k] = ch == ' ' ? new int[0] : PixelFont.cells(ch, 0, 0, sc, GW, PixelFont.H * sc);
+            noteAy[k] = Integer.MIN_VALUE;
+            x += PixelFont.advance(ch, sc);
+        }
+        noteMsg = msg;
+        noteStart = now;
+        noteHold = Math.max(7000, n * 250L);       // longer lines get longer to read
+        noteLastLeft = Integer.MIN_VALUE;
+    }
+
+    private void endNote() {
+        if (noteBox[2] >= 0) addCur(noteBox[0], noteBox[1], noteBox[2] - noteBox[0] + 1, noteBox[3] - noteBox[1] + 1);
+        noteBox[0] = 0; noteBox[1] = 0; noteBox[2] = -1; noteBox[3] = -1;
+        noteMsg = null;
+        noteMoving = false;
+    }
+
+    /** Where each carrier stands (on the surface under its letter); marks the column when it moved. */
+    private void placeNote() {
+        boolean changed = noteLeft != noteLastLeft;
+        noteLastLeft = noteLeft;
+        int x0 = cols, y0 = rows, x1 = -1, y1 = -1;
+        int lh = PixelFont.H * noteScale;
+        for (int k = 0; k < noteGlyph.length; k++) {
+            int lx = noteLeft + noteOff[k], cx = lx + noteGw[k] / 2;
+            int ay = Integer.MIN_VALUE;
+            if (noteGlyph[k].length > 0 && Math.max(lx + noteGw[k] - 1, cx) >= 0 && Math.min(lx, cx - WALK_A.w + 1) < cols) {
+                ay = surfaceAt(cx - WALK_A.w / 2) - WALK_A.h;
+                x0 = Math.min(x0, Math.min(lx, cx - WALK_A.w + 1)); x1 = Math.max(x1, Math.max(lx + noteGw[k] - 1, cx));
+                y0 = Math.min(y0, ay - NOTE_STALK - lh); y1 = Math.max(y1, ay + WALK_A.h - 1);
             }
+            if (ay != noteAy[k]) changed = true;    // walked on or off, or the mound grew under it
+            noteAy[k] = ay;
         }
-        if (noteChars.length == 0) return;
-        int want = (!animate || flooding()) ? 0 : TypedLine.visible(noteChars.length, now - noteStart, NOTE_MS);
-        if (want == noteShown) {
-            if (want == 0 && now - noteStart > 0) noteChars = new int[0][];
-            return;
+        if (!changed) return;
+        // Last place and this one (unchanged frames are not marked: the pixels stay as drawn).
+        int a0 = x0, b0 = y0, a1 = x1, b1 = y1;
+        if (noteBox[2] >= 0) {
+            a0 = Math.min(a0, noteBox[0]); b0 = Math.min(b0, noteBox[1]);
+            a1 = Math.max(a1, noteBox[2]); b1 = Math.max(b1, noteBox[3]);
         }
-        int lo = Math.min(want, noteShown), hi = Math.max(want, noteShown);
-        int col = want > noteShown ? pal[NOTE] : 0;
-        for (int k = lo; k < hi; k++) {
-            for (int i : noteChars[k]) { noteCol[i] = col; recolor(i); }
-            markCells(noteChars[k], noteChars[k].length);
+        if (a1 >= a0) addCur(a0, b0, a1 - a0 + 1, b1 - b0 + 1);
+        noteBox[0] = x0; noteBox[1] = y0; noteBox[2] = x1; noteBox[3] = y1;
+    }
+
+    /** The carriers: a worker (legs moving as it steps a cell), a stalk up from its jaws, its letter. */
+    private void drawNote() {
+        int col = pal[NOTE], ant = pal[WORKER_SKY];
+        int lh = PixelFont.H * noteScale;
+        for (int k = 0; k < noteGlyph.length; k++) {
+            int ay = noteAy[k];
+            if (ay == Integer.MIN_VALUE) continue;
+            int lx = noteLeft + noteOff[k], cx = lx + noteGw[k] / 2;
+            drawAnt(cx - WALK_A.w + 1, ay, 0, cx & 1, 0, false, ant);
+            for (int s = 1; s <= NOTE_STALK; s++) plotAnt(cx, ay - s, col, false);
+            int top = ay - NOTE_STALK - lh;
+            for (int o : noteGlyph[k]) plotAnt(lx + o % GW, top + o / GW, col, false);
         }
-        noteShown = want;
-        if (want == 0) noteChars = new int[0][];
     }
 
     /**
@@ -1106,6 +1187,7 @@ final class AntScene {
         // The colony: food on the grass, the queen, and the workers at their jobs.
         boolean colony = animate && floodP < 0 && colonyLive;
         if (colony) placeColony(t);
+        if (noteMsg != null) placeNote();
 
         if (nDrops > 0) addCur(0, 0, cols, ground);
 
@@ -1117,6 +1199,7 @@ final class AntScene {
         }
 
         if (colony) drawColony();
+        if (noteMsg != null) drawNote();
         drawAnt(sx, sy, right ? 0 : 1, sFrame, 0, false, pal[ANT]);
         if (dx > -9999) {
             int f = animate ? (int) ((t / 500) % 2) : 0;
@@ -1191,8 +1274,8 @@ final class AntScene {
         px[i] = col;
     }
 
-    /** True while something needs smooth frames (dig-in, the flood, sliding grains). */
-    boolean busy() { return digInStart >= 0 || flooding() || nDrops > 0 || hill.hasActive() || fFall >= 0; }
+    /** True while something needs smooth frames (dig-in, the flood, sliding grains, the marching line). */
+    boolean busy() { return digInStart >= 0 || flooding() || nDrops > 0 || hill.hasActive() || fFall >= 0 || noteMoving; }
 
     // ---- the colony: workers with jobs, the queen, food on the grass ----
     //
